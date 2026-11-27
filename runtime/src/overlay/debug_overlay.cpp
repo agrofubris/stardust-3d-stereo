@@ -76,16 +76,52 @@ MessageRoute DebugOverlay::onWindowMessage(const WindowMessage& message) {
     // never also reach the game's window procedure as a click at the same coordinates.
     if (visible() && initialized_.load(std::memory_order_acquire)) {
         const UINT msg = message.message;
-        const bool mouse_input = msg == WM_MOUSEMOVE || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
-                                 msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
-                                 msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK ||
-                                 msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MBUTTONDBLCLK ||
-                                 msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK;
+        const bool client_mouse_input = msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
+                                        msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
+                                        msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ||
+                                        msg == WM_MBUTTONDBLCLK || msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP ||
+                                        msg == WM_XBUTTONDBLCLK;
+        const bool mouse_input = client_mouse_input || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL;
         if (mouse_input) {
+            WindowMessage forwarded = message;
+            const StereoMode mode = stereo_mode_.load(std::memory_order_relaxed);
+            if (client_mouse_input && isStereoPackedMode(mode) && message.hwnd != nullptr) {
+                RECT client{};
+                if (GetClientRect(static_cast<HWND>(message.hwnd), &client) != 0 && client.right > 0 &&
+                    client.bottom > 0) {
+                    const auto client_w = static_cast<std::uint32_t>(client.right);
+                    const auto client_h = static_cast<std::uint32_t>(client.bottom);
+                    std::uint32_t aspect_w = 16, aspect_h = 9;
+                    stereoOutputAspect(mode, aspect_w, aspect_h);
+                    const PixelRect rect = letterboxRect(client_w, client_h, aspect_w, aspect_h);
+                    if (rect.width > 0 && rect.height > 0) {
+                        const auto raw_x = static_cast<std::int16_t>(message.lparam & 0xFFFF);
+                        const auto raw_y = static_cast<std::int16_t>((message.lparam >> 16) & 0xFFFF);
+                        const double nx = (static_cast<double>(raw_x) - static_cast<double>(rect.x)) /
+                                          static_cast<double>(rect.width);
+                        const double ny = (static_cast<double>(raw_y) - static_cast<double>(rect.y)) /
+                                          static_cast<double>(rect.height);
+                        double eye_u = nx;
+                        double eye_v = ny;
+                        if (mode == StereoMode::TabHalf || mode == StereoMode::TabFull) {
+                            eye_v = (ny >= 0.5) ? (ny - 0.5) * 2.0 : ny * 2.0;
+                        } else {
+                            eye_u = (nx >= 0.5) ? (nx - 0.5) * 2.0 : nx * 2.0;
+                        }
+                        const int mapped_x =
+                                std::clamp(static_cast<int>(std::lround(eye_u * static_cast<double>(client_w))), 0,
+                                           static_cast<int>(client_w) - 1);
+                        const int mapped_y =
+                                std::clamp(static_cast<int>(std::lround(eye_v * static_cast<double>(client_h))), 0,
+                                           static_cast<int>(client_h) - 1);
+                        forwarded.lparam = static_cast<std::int64_t>(MAKELPARAM(mapped_x, mapped_y));
+                    }
+                }
+            }
             std::lock_guard lock(imguiMutex());
             if (initialized_.load(std::memory_order_relaxed)) {
                 ImGuiContextScope scope(imgui_);
-                overlay_platform::forwardMessage(message, route);
+                overlay_platform::forwardMessage(forwarded, route);
                 // ImGui's hovered-window result is from the preceding rendered frame. Consume clicks
                 // while the overlay is open to avoid leaking an FPS selection into the guest UI.
                 route.handled = true;
@@ -128,6 +164,7 @@ PresentOverlayRequests DebugOverlay::onFlip(const PresentFrameInfo& info) {
     state_.object_motion = info.object_motion;
     state_.stereo_mode = info.stereo_mode;
     state_.stereo_source_active = info.stereo_source_active;
+    if (info.stereo_mode) stereo_mode_.store(*info.stereo_mode, std::memory_order_relaxed);
     return takePresentRequests(state_);
 }
 

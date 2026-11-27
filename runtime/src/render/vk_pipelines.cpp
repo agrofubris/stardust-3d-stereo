@@ -299,6 +299,7 @@ DrawPipelines::~DrawPipelines() {
     for (auto& [key, pipeline] : layout_color_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (auto& [key, pipeline] : layout_depth_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (auto& [key, pipeline] : stereo_present_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
+    for (auto& [key, pipeline] : stereo_overlay_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (const VkPipeline pipeline : depth_convert_pipelines_) {
         if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
     }
@@ -957,9 +958,7 @@ VkPipeline DrawPipelines::layoutDepthPipeline(VkFormat depth_format) {
     return pipeline;
 }
 
-VkPipeline DrawPipelines::stereoPresentPipeline(VkFormat color_format) {
-    const auto cached = stereo_present_pipelines_.find(color_format);
-    if (cached != stereo_present_pipelines_.end()) return cached->second;
+VkPipeline DrawPipelines::createStereoPipeline(VkFormat color_format, bool alpha_blend) {
     if (!createLayoutPassObjects()) return VK_NULL_HANDLE;
     if (stereo_vertex_ == VK_NULL_HANDLE) {
         auto vertex = compileGlsl(ShaderStage::Vertex, kStereoVertexGlsl, kStereoVertexKey);
@@ -1008,6 +1007,17 @@ VkPipeline DrawPipelines::stereoPresentPipeline(VkFormat color_format) {
     VkPipelineColorBlendAttachmentState attachment{};
     attachment.colorWriteMask =
             VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (alpha_blend) {
+        // ImGui renders into a transparent (0,0,0,0) offscreen target with SRC_ALPHA / ONE_MINUS_SRC_ALPHA RGB and
+        // ONE / ONE_MINUS_SRC_ALPHA alpha, producing premultiplied RGB.
+        attachment.blendEnable = VK_TRUE;
+        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.colorBlendOp = VK_BLEND_OP_ADD;
+        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 1;
@@ -1043,7 +1053,22 @@ VkPipeline DrawPipelines::stereoPresentPipeline(VkFormat color_format) {
         fail("vkCreateGraphicsPipelines failed");
         return VK_NULL_HANDLE;
     }
-    stereo_present_pipelines_.emplace(color_format, pipeline);
+    return pipeline;
+}
+
+VkPipeline DrawPipelines::stereoPresentPipeline(VkFormat color_format) {
+    const auto cached = stereo_present_pipelines_.find(color_format);
+    if (cached != stereo_present_pipelines_.end()) return cached->second;
+    const VkPipeline pipeline = createStereoPipeline(color_format, false);
+    if (pipeline != VK_NULL_HANDLE) stereo_present_pipelines_.emplace(color_format, pipeline);
+    return pipeline;
+}
+
+VkPipeline DrawPipelines::stereoOverlayPipeline(VkFormat color_format) {
+    const auto cached = stereo_overlay_pipelines_.find(color_format);
+    if (cached != stereo_overlay_pipelines_.end()) return cached->second;
+    const VkPipeline pipeline = createStereoPipeline(color_format, true);
+    if (pipeline != VK_NULL_HANDLE) stereo_overlay_pipelines_.emplace(color_format, pipeline);
     return pipeline;
 }
 

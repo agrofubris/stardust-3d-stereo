@@ -83,6 +83,23 @@ constexpr bool isStereoFramePacked(std::uint32_t layout_width, std::uint32_t lay
     return layout_width > 0 && layout_height == kPs3StereoFrameHeight;
 }
 
+// True for modes that pack left and right views into separate halves of the frame (SBS, Cross-View, TAB).
+// Interlaced modes share full-frame screen coordinates between both eyes, so overlays align without repacking.
+constexpr bool isStereoPackedMode(StereoMode mode) {
+    switch (mode) {
+        case StereoMode::SbsHalf:
+        case StereoMode::SbsFull:
+        case StereoMode::XviewHalf:
+        case StereoMode::XviewFull:
+        case StereoMode::TabHalf:
+        case StereoMode::TabFull: return true;
+        case StereoMode::Off:
+        case StereoMode::Interlaced:
+        case StereoMode::InterlacedReversed: return false;
+    }
+    return false;
+}
+
 // Target display aspect ratio for the letterboxed present rectangle in stereo output.
 // Full-SBS and Full-XView preserve 16:9 per eye (32:9 total); Full-TAB preserves 16:9 per eye (16:18 = 8:9 total).
 constexpr void stereoOutputAspect(StereoMode mode, std::uint32_t& aspect_width, std::uint32_t& aspect_height) {

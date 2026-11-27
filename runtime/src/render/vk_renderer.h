@@ -481,6 +481,16 @@ private:
     bool allocUpload(std::size_t size, UploadRef& out);
     bool ensurePlaceholder();
     bool ensureStereoSampler();
+    struct StereoOverlayTarget {
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        VkImageView view = VK_NULL_HANDLE;
+        std::uint32_t width = 0, height = 0;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+    };
+    bool ensureStereoOverlayTarget(std::size_t slot, std::uint32_t width, std::uint32_t height, VkFormat format);
+    void destroyStereoOverlayTarget(StereoOverlayTarget& target);
+    void recordPresentOverlay(VkCommandBuffer cmd, const Presenter::Target& dst, const PixelRect& stereo_rect);
     bool prepareTextures(const RsxDraw& draw, const DrawShaders& shaders, RenderTarget& color, bool sidecar_pass,
                          VkDescriptorImageInfo (&infos)[kFpTextureUnitCount], float (&scales)[kFpTextureUnitCount][4]);
     bool vertexFormatSupported(VkFormat format);
@@ -550,6 +560,7 @@ private:
     StereoMode stereo_mode_ = StereoMode::Off;
     bool stereo_source_active_ = false;
     VkSampler stereo_sampler_ = VK_NULL_HANDLE;
+    std::array<StereoOverlayTarget, kFramesInFlight> stereo_overlay_targets_{};
     // Set at the start of a traced frame, so draws only pay for checking whether this frame is traced.
     struct StereoTraceFrame {
         std::uint32_t blends = 0;

@@ -148,6 +148,9 @@ public:
     // Full-viewport stereoscopic 3D present pass from a frame-packed 2D sampler (binding 0) into a swapchain format,
     // using layoutPassLayout() and StereoPassConstants.
     VkPipeline stereoPresentPipeline(VkFormat color_format);
+    // Same shader and layout as stereoPresentPipeline, with premultiplied-alpha blending for compositing an offscreen
+    // host overlay into both eyes of a packed stereo frame.
+    VkPipeline stereoOverlayPipeline(VkFormat color_format);
 
     // Writes the pipeline cache data to the cache file (atomically, through a temporary file). Any thread: the
     // stop path calls it because the process ends without running destructors. False when nothing could be
@@ -175,6 +178,7 @@ private:
     bool createLayoutPassObjects();
     VkShaderModule layoutShader(LayoutShader which);
     VkPipeline createFullTargetPipeline(VkShaderModule fragment, VkFormat color_format, VkFormat depth_format);
+    VkPipeline createStereoPipeline(VkFormat color_format, bool alpha_blend);
     void fail(std::string message);
     void loadPipelineCache();
     VkResult createPipeline(const VkGraphicsPipelineCreateInfo& info, VkPipeline* pipeline);
@@ -204,6 +208,7 @@ private:
     std::map<VkFormat, VkPipeline> layout_color_pipelines_;
     std::map<VkFormat, VkPipeline> layout_depth_pipelines_;
     std::map<VkFormat, VkPipeline> stereo_present_pipelines_;
+    std::map<VkFormat, VkPipeline> stereo_overlay_pipelines_;
 };
 
 }  // namespace sshd

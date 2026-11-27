@@ -459,6 +459,7 @@ RsxRenderer::~RsxRenderer() {
     textures_.reset();
     if (placeholder_sampler_ != VK_NULL_HANDLE) vkDestroySampler(device, placeholder_sampler_, nullptr);
     if (stereo_sampler_ != VK_NULL_HANDLE) vkDestroySampler(device, stereo_sampler_, nullptr);
+    for (StereoOverlayTarget& target : stereo_overlay_targets_) destroyStereoOverlayTarget(target);
     for (const Placeholder& placeholder : placeholders_) {
         if (placeholder.view != VK_NULL_HANDLE) vkDestroyImageView(device, placeholder.view, nullptr);
         if (placeholder.image != VK_NULL_HANDLE)
@@ -938,6 +939,178 @@ bool RsxRenderer::ensureStereoSampler() {
         return false;
     }
     return true;
+}
+
+void RsxRenderer::destroyStereoOverlayTarget(StereoOverlayTarget& target) {
+    if (target.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(context_.device(), target.view, nullptr);
+        target.view = VK_NULL_HANDLE;
+    }
+    if (target.image != VK_NULL_HANDLE) {
+        vmaDestroyImage(context_.allocator(), target.image, target.allocation);
+        target.image = VK_NULL_HANDLE;
+        target.allocation = nullptr;
+    }
+    target.width = 0;
+    target.height = 0;
+    target.format = VK_FORMAT_UNDEFINED;
+}
+
+bool RsxRenderer::ensureStereoOverlayTarget(std::size_t slot, std::uint32_t width, std::uint32_t height,
+                                            VkFormat format) {
+    if (slot >= stereo_overlay_targets_.size() || width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) {
+        return false;
+    }
+    StereoOverlayTarget& target = stereo_overlay_targets_[slot];
+    if (target.image != VK_NULL_HANDLE && target.width == width && target.height == height && target.format == format) {
+        return true;
+    }
+    destroyStereoOverlayTarget(target);
+
+    VkImageCreateInfo image_info{};
+    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = format;
+    image_info.extent = {width, height, 1};
+    image_info.mipLevels = 1;
+    image_info.arrayLayers = 1;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage =
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo alloc_info{};
+    alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (vmaCreateImage(context_.allocator(), &image_info, &alloc_info, &target.image, &target.allocation, nullptr) !=
+        VK_SUCCESS) {
+        target.image = VK_NULL_HANDLE;
+        target.allocation = nullptr;
+        return false;
+    }
+    VkImageViewCreateInfo view_info{};
+    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_info.image = target.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = format;
+    view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(context_.device(), &view_info, nullptr, &target.view) != VK_SUCCESS) {
+        target.view = VK_NULL_HANDLE;
+        destroyStereoOverlayTarget(target);
+        return false;
+    }
+    target.width = width;
+    target.height = height;
+    target.format = format;
+    return true;
+}
+
+void RsxRenderer::recordPresentOverlay(VkCommandBuffer cmd, const Presenter::Target& dst,
+                                       const PixelRect& stereo_rect) {
+    if (overlay_ == nullptr || dst.view == VK_NULL_HANDLE || !overlay_->wantsDraw()) return;
+    if (!isStereoPackedMode(stereo_mode_) || stereo_rect.width == 0 || stereo_rect.height == 0) {
+        overlay_->record(cmd, dst);
+        invalidateDrawState();
+        return;
+    }
+    const VkPipeline pipeline = pipelines_->stereoOverlayPipeline(dst.format);
+    if (pipeline == VK_NULL_HANDLE || !ensureStereoSampler() ||
+        !ensureStereoOverlayTarget(current_slot_, dst.width, dst.height, dst.format)) {
+        overlay_->record(cmd, dst);
+        invalidateDrawState();
+        return;
+    }
+    const StereoOverlayTarget& ov = stereo_overlay_targets_[current_slot_];
+    VkImageMemoryBarrier2 ov_barrier{};
+    ov_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    ov_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ov_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ov_barrier.image = ov.image;
+    ov_barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo ov_dep{};
+    ov_dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    ov_dep.imageMemoryBarrierCount = 1;
+    ov_dep.pImageMemoryBarriers = &ov_barrier;
+    const auto ovBarrierTo = [&](VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
+                                 VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+                                 VkAccessFlags2 dst_access) {
+        ov_barrier.oldLayout = from;
+        ov_barrier.newLayout = to;
+        ov_barrier.srcStageMask = src_stage;
+        ov_barrier.srcAccessMask = src_access;
+        ov_barrier.dstStageMask = dst_stage;
+        ov_barrier.dstAccessMask = dst_access;
+        vkCmdPipelineBarrier2(cmd, &ov_dep);
+    };
+
+    ovBarrierTo(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const VkClearColorValue transparent = {{0.0f, 0.0f, 0.0f, 0.0f}};
+    const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cmd, ov.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &transparent, 1, &range);
+    ovBarrierTo(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+
+    Presenter::Target ov_target = dst;
+    ov_target.image = ov.image;
+    ov_target.view = ov.view;
+    overlay_->record(cmd, ov_target);
+    invalidateDrawState();
+
+    ovBarrierTo(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+    VkRenderingAttachmentInfo color_att{};
+    color_att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    color_att.imageView = dst.view;
+    color_att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo render_info{};
+    render_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    render_info.renderArea = {{0, 0}, {dst.width, dst.height}};
+    render_info.layerCount = 1;
+    render_info.colorAttachmentCount = 1;
+    render_info.pColorAttachments = &color_att;
+    vkCmdBeginRendering(cmd, &render_info);
+
+    VkViewport viewport{};
+    viewport.x = static_cast<float>(stereo_rect.x);
+    viewport.y = static_cast<float>(stereo_rect.y);
+    viewport.width = static_cast<float>(stereo_rect.width);
+    viewport.height = static_cast<float>(stereo_rect.height);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+    const VkRect2D scissor = {{stereo_rect.x, stereo_rect.y}, {stereo_rect.width, stereo_rect.height}};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+
+    VkDescriptorImageInfo image_info{};
+    image_info.sampler = stereo_sampler_;
+    image_info.imageView = ov.view;
+    image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &image_info;
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines_->layoutPassLayout(), 0, 1, &write);
+
+    const StereoPassConstants constants{
+            .mode = stereoShaderMode(stereo_mode_),
+            .row_offset = 0,
+            .eye_height_v = 1.0f,
+            .right_offset_v = 0.0f,
+    };
+    vkCmdPushConstants(cmd, pipelines_->layoutPassLayout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
+                       &constants);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    invalidateDrawState();
 }
 
 // The scale a target of this layout gets now: the renderer's scale, or the largest one that fits the device's image
@@ -3695,7 +3868,10 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
     // TRANSFER_SRC_OPTIMAL. Left in that layout there are no reports, also while DLSS-G generates frames.
     const VkImageLayout final_layout =
             frame_gen_ && frame_gen_->loaded() ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    const bool stereo_present = source != nullptr && isStereoFramePacked(source->layout_width, source->layout_height) &&
+    const bool source_is_stereo = source != nullptr && isStereoFramePacked(source->layout_width, source->layout_height);
+    // Run the stereo pass both when the guest flips a frame-packed 3D surface and when a 3D output mode is selected
+    // while the guest is still in 2D (duplicating the 2D frame into both eyes so 3D displays stay readable).
+    const bool stereo_present = source != nullptr && (source_is_stereo || stereo_mode_ != StereoMode::Off) &&
                                 dst.view != VK_NULL_HANDLE && source->sampled;
     if (stereo_present) {
         std::uint32_t aspect_w = 16, aspect_h = 9;
@@ -3761,9 +3937,12 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
             const StereoPassConstants constants{
                     .mode = stereoShaderMode(stereo_mode_),
                     .row_offset = presenter_->windowStatus().client_row_parity,
-                    .eye_height_v = static_cast<float>(kPs3StereoEyeHeight) / static_cast<float>(kPs3StereoFrameHeight),
-                    .right_offset_v = static_cast<float>(kPs3StereoEyeHeight + kPs3StereoGapHeight) /
-                                      static_cast<float>(kPs3StereoFrameHeight),
+                    .eye_height_v = source_is_stereo ? static_cast<float>(kPs3StereoEyeHeight) /
+                                                               static_cast<float>(kPs3StereoFrameHeight)
+                                                     : 1.0f,
+                    .right_offset_v = source_is_stereo ? static_cast<float>(kPs3StereoEyeHeight + kPs3StereoGapHeight) /
+                                                                 static_cast<float>(kPs3StereoFrameHeight)
+                                                       : 0.0f,
             };
             vkCmdPushConstants(cmd, pipelines_->layoutPassLayout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
                                &constants);
@@ -3776,8 +3955,7 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-                overlay_->record(cmd, dst);
-                invalidateDrawState();
+                recordPresentOverlay(cmd, dst, rect);
             }
             barrierTo(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_layout,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -3819,8 +3997,9 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
         barrierTo(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kTransfer,
                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        overlay_->record(cmd, dst);
-        invalidateDrawState();  // the overlay binds its own pipeline and sets state on this command buffer
+        std::uint32_t aspect_w = 16, aspect_h = 9;
+        stereoOutputAspect(stereo_mode_, aspect_w, aspect_h);
+        recordPresentOverlay(cmd, dst, letterboxRect(dst.width, dst.height, aspect_w, aspect_h));
         barrierTo(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_layout,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                   VK_PIPELINE_STAGE_2_NONE, 0);

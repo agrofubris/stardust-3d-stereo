@@ -63,6 +63,7 @@ private:
     std::atomic<bool> failed_{false};
     std::atomic<bool> initialized_{false};  // set and cleared under imguiMutex(); true once the backends are up
     std::atomic<void*> native_window_{nullptr};
+    std::atomic<StereoMode> stereo_mode_{StereoMode::Off};
 
     // Renderer's thread only (the backends hold pointers into these).
     ImGuiContext* imgui_ = nullptr;
