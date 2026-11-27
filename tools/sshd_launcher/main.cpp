@@ -16,6 +16,7 @@
 
 #include "app/game_options.h"
 #include "launcher_resource.h"
+#include "launcher_theme.h"
 #include "render/render_scale.h"
 
 namespace {
@@ -29,6 +30,11 @@ struct Launcher {
     fs::path executable;
     fs::path config;
     sshd::GameOptions options;
+};
+
+struct LauncherWindow {
+    const Launcher& launcher;
+    LauncherTheme theme;
 };
 
 std::wstring asWide(std::string_view text) {
@@ -74,10 +80,9 @@ void refreshControls(HWND dialog) {
     const std::size_t stereo = choice(dialog, IDC_STEREO_OUTPUT);
     const bool fullscreen = IsDlgButtonChecked(dialog, IDC_FULLSCREEN) == BST_CHECKED;
     EnableWindow(GetDlgItem(dialog, IDC_WINDOW_SIZE), !fullscreen);
-    SetDlgItemTextW(
-            dialog, IDC_START_HINT,
-            stereo == 0 ? L"At the title screen, press Start (V on keyboard) and choose Play."
-                        : L"At the title screen, press Start (V on keyboard), then select Play in 3D with Circle (X).");
+    SetDlgItemTextW(dialog, IDC_START_HINT,
+                    stereo == 0 ? L"At the title screen, press Start (V) and choose Play."
+                                : L"At the title screen, press Start (V). Choose Play in 3D with Circle (X).");
 }
 
 void setInitialControls(HWND dialog, const sshd::GameOptions& options) {
@@ -148,23 +153,30 @@ std::expected<void, std::wstring> play(HWND dialog, const Launcher& launcher) {
 
 INT_PTR CALLBACK launcherDialog(HWND dialog, UINT message, WPARAM parameter, LPARAM data) {
     if (message == WM_INITDIALOG) {
-        const auto* launcher = reinterpret_cast<const Launcher*>(data);
+        auto* window = reinterpret_cast<LauncherWindow*>(data);
         SetWindowLongPtrW(dialog, DWLP_USER, data);
-        setInitialControls(dialog, launcher->options);
+        SetWindowTextW(dialog, kTitle);
+        window->theme.initialize(dialog);
+        setInitialControls(dialog, window->launcher.options);
         return TRUE;
     }
-    if (message != WM_COMMAND) return FALSE;
+    auto* window = reinterpret_cast<LauncherWindow*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (!window) return FALSE;
+    if (message == WM_SYSKEYDOWN && parameter == VK_F4 && (data & (1L << 29)) != 0) {
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+    if (message != WM_COMMAND) return window->theme.handleMessage(dialog, message, parameter, data);
     const int control = LOWORD(parameter);
     if (control == IDOK) {
-        const auto* launcher = reinterpret_cast<const Launcher*>(GetWindowLongPtrW(dialog, DWLP_USER));
-        if (const auto result = play(dialog, *launcher); result) {
+        if (const auto result = play(dialog, window->launcher); result) {
             EndDialog(dialog, IDOK);
         } else {
             MessageBoxW(dialog, result.error().c_str(), kTitle, MB_OK | MB_ICONERROR);
         }
         return TRUE;
     }
-    if (control == IDCANCEL) {
+    if (control == IDCANCEL || control == IDC_LAUNCHER_CLOSE) {
         EndDialog(dialog, IDCANCEL);
         return TRUE;
     }
@@ -185,8 +197,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, launcher.error().c_str(), kTitle, MB_OK | MB_ICONERROR);
         return 1;
     }
+    LauncherWindow window{*launcher, LauncherTheme(instance)};
     if (DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_LAUNCHER), nullptr, launcherDialog,
-                        reinterpret_cast<LPARAM>(&*launcher)) == -1) {
+                        reinterpret_cast<LPARAM>(&window)) == -1) {
         MessageBoxW(nullptr, L"Could not open the launcher.", kTitle, MB_OK | MB_ICONERROR);
         return 1;
     }

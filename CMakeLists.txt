@@ -108,11 +108,15 @@ if(TARGET sshd_game)
       OUTPUT "${launcher_resource}"
       COMMAND "${SSHD_LLVM_RC}" /fo "${launcher_resource}" "${launcher_source_dir}/launcher.rc"
       DEPENDS "${launcher_source_dir}/launcher.rc" "${launcher_source_dir}/launcher_resource.h"
+              "${launcher_source_dir}/orbital-art.jpg"
+      WORKING_DIRECTORY "${launcher_source_dir}"
       VERBATIM)
     set_source_files_properties("${launcher_resource}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
-    add_executable(sshd_launcher WIN32 "${launcher_source_dir}/main.cpp" "${launcher_resource}")
+    add_executable(sshd_launcher WIN32 "${launcher_source_dir}/main.cpp" "${launcher_source_dir}/launcher_theme.cpp"
+                   "${launcher_resource}")
     target_compile_options(sshd_launcher PRIVATE ${SSHD_ARCH_FLAGS} -Wall -Wextra)
-    target_link_libraries(sshd_launcher PRIVATE sshd_runtime_core user32)
+    target_compile_definitions(sshd_launcher PRIVATE UNICODE _UNICODE)
+    target_link_libraries(sshd_launcher PRIVATE sshd_runtime_core user32 comctl32 gdi32 gdiplus shlwapi)
     add_dependencies(sshd_game sshd_launcher)
   endif()
   set(SSHD_GAME_ARTWORK_RC "${CMAKE_SOURCE_DIR}/generated/setup-game-artwork/game_artwork.rc")
