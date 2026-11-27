@@ -76,12 +76,11 @@ MessageRoute DebugOverlay::onWindowMessage(const WindowMessage& message) {
     // never also reach the game's window procedure as a click at the same coordinates.
     if (visible() && initialized_.load(std::memory_order_acquire)) {
         const UINT msg = message.message;
-        const bool mouse_input =
-                msg == WM_MOUSEMOVE || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
-                msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
-                msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK ||
-                msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MBUTTONDBLCLK ||
-                msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK;
+        const bool mouse_input = msg == WM_MOUSEMOVE || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
+                                 msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
+                                 msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK ||
+                                 msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MBUTTONDBLCLK ||
+                                 msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK;
         if (mouse_input) {
             std::lock_guard lock(imguiMutex());
             if (initialized_.load(std::memory_order_relaxed)) {
@@ -127,6 +126,8 @@ PresentOverlayRequests DebugOverlay::onFlip(const PresentFrameInfo& info) {
     state_.setFrameGen(info.frame_gen_supported, info.frame_gen_target, info.frame_gen);
     state_.object_motion_supported = info.object_motion_supported;
     state_.object_motion = info.object_motion;
+    state_.stereo_mode = info.stereo_mode;
+    state_.stereo_source_active = info.stereo_source_active;
     return takePresentRequests(state_);
 }
 
@@ -270,8 +271,7 @@ void DebugOverlay::record(VkCommandBuffer cmd, const Presenter::Target& target) 
     const auto now = FrameStatsHistory::Clock::now();
     state_.refresh(sources_, now);
 
-    const bool capture_chord_down =
-            visible() && sources_.capture_chord_down && sources_.capture_chord_down();
+    const bool capture_chord_down = visible() && sources_.capture_chord_down && sources_.capture_chord_down();
     if (capture_chord_down && !capture_chord_was_down_ && sources_.request_capture && state_.capture.available &&
         !state_.capture.pending && state_.capture.recording == 0) {
         if (sources_.request_capture()) {

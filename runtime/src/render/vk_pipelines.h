@@ -81,6 +81,15 @@ struct LayoutPassConstants {
 };
 static_assert(sizeof(LayoutPassConstants) == 16);
 
+// Push constants of the stereoscopic 3D present pass (std430 fragment push constant, shares layoutPassLayout()).
+struct StereoPassConstants {
+    std::int32_t mode;        // stereoShaderMode(StereoMode)
+    std::int32_t row_offset;  // vertical row parity offset for interlaced modes
+    float eye_height_v;       // normalized height of one eye in the frame-packed source (720 / 1470)
+    float right_offset_v;     // normalized vertical start of the right eye (750 / 1470)
+};
+static_assert(sizeof(StereoPassConstants) == 16);
+
 struct PipelineCacheStats {
     std::uint64_t loaded_bytes = 0;  // driver cache data accepted at start-up (0: none or rejected)
     std::uint64_t created = 0;       // pipelines created in this run
@@ -136,6 +145,10 @@ public:
     VkPipeline layoutColorPipeline(VkFormat color_format);
     VkPipeline layoutDepthPipeline(VkFormat depth_format);
 
+    // Full-viewport stereoscopic 3D present pass from a frame-packed 2D sampler (binding 0) into a swapchain format,
+    // using layoutPassLayout() and StereoPassConstants.
+    VkPipeline stereoPresentPipeline(VkFormat color_format);
+
     // Writes the pipeline cache data to the cache file (atomically, through a temporary file). Any thread: the
     // stop path calls it because the process ends without running destructors. False when nothing could be
     // written.
@@ -177,6 +190,8 @@ private:
     VkPipelineLayout clear_layout_ = VK_NULL_HANDLE;
     VkShaderModule clear_vertex_ = VK_NULL_HANDLE;
     VkShaderModule clear_fragment_ = VK_NULL_HANDLE;
+    VkShaderModule stereo_vertex_ = VK_NULL_HANDLE;
+    VkShaderModule stereo_fragment_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout layout_pass_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_pass_layout_ = VK_NULL_HANDLE;
     std::array<VkShaderModule, 6> layout_shaders_{};       // LayoutShader, created on first use
@@ -188,6 +203,7 @@ private:
     std::map<std::tuple<VkFormat, VkColorComponentFlags, VkSampleCountFlagBits>, VkPipeline> clear_pipelines_;
     std::map<VkFormat, VkPipeline> layout_color_pipelines_;
     std::map<VkFormat, VkPipeline> layout_depth_pipelines_;
+    std::map<VkFormat, VkPipeline> stereo_present_pipelines_;
 };
 
 }  // namespace sshd

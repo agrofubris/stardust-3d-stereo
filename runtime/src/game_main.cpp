@@ -239,6 +239,7 @@ void saveOverlaySetting(sshd::OverlaySetting setting, std::string_view value) {
         case sshd::OverlaySetting::ResolutionScale: g_settings_store->set("resolution_scale", value); break;
         case sshd::OverlaySetting::AaMode: g_settings_store->set("aa_mode", value); break;
         case sshd::OverlaySetting::Anisotropy: g_settings_store->set("anisotropic_filter", value); break;
+        case sshd::OverlaySetting::Stereo3d: g_settings_store->set("stereo_3d", value); break;
         case sshd::OverlaySetting::WindowSize: g_settings_store->set("window_size", value); break;
         case sshd::OverlaySetting::FrameGen: break;
         case sshd::OverlaySetting::ObjectMotion: g_settings_store->set("object_motion", value); break;
@@ -281,6 +282,7 @@ std::unique_ptr<sshd::RsxExecutor> createVulkanExecutor(const sshd::GameOptions&
     render_options.resolution_scale = opt.resolution_scale;
     render_options.aa_mode = opt.aa_mode;
     render_options.anisotropy = opt.anisotropy;
+    render_options.stereo_mode = opt.stereo_mode;
     render_options.dlaa_debug.motion = opt.object_motion ? sshd::DlaaMotion::Object : sshd::DlaaMotion::Matrices;
     render_options.shader_cache =
             opt.shader_cache.empty() ? std::filesystem::path("generated") / "shader_cache" : opt.shader_cache;
@@ -739,6 +741,7 @@ int main(int argc, char** argv) {
     }
     sshd::GameOptions opt = std::move(*parsed);
     sshd::applyGameOptions(opt);
+    sshd::setVideoOutStereo3dEnabled(true);
     if (cwd_ec) {
         // Without a working directory the lookup silently falls back to the executable's directory.
         sshd::logWarn("sshd: config: no working directory ({}); only the executable's directory is searched",

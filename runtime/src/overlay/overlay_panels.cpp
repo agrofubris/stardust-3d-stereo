@@ -13,6 +13,7 @@
 #include "core/threads.h"
 #include "imgui.h"
 #include "render/render_scale.h"
+#include "render/stereo_mode.h"
 
 namespace sshd {
 
@@ -209,6 +210,29 @@ void drawAnisotropy(OverlayState& state, const OverlaySources& sources) {
     ImGui::EndDisabled();
 }
 
+void drawStereo3d(OverlayState& state, const OverlaySources& sources) {
+    ImGui::BeginDisabled(!state.stereo_mode.has_value());
+    const std::optional<StereoMode> shown = state.stereo_mode_request ? state.stereo_mode_request : state.stereo_mode;
+    const char* preview = shown ? stereoModeLabel(*shown) : "n/a";
+    if (ImGui::BeginCombo("Stereoscopic 3D", preview)) {
+        for (const StereoMode mode : kStereoModes) {
+            if (ImGui::Selectable(stereoModeLabel(mode), shown == mode) && shown != mode) {
+                state.stereo_mode_request = mode;
+                if (sources.setting_changed) {
+                    sources.setting_changed(OverlaySetting::Stereo3d, stereoModeName(mode));
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (state.stereo_source_active) {
+        ImGui::TextDisabled("Game outputting 720p 3D frame-packed");
+    } else if (shown && *shown != StereoMode::Off) {
+        ImGui::TextDisabled("Enable 3D in the game's Options -> Display menu");
+    }
+}
+
 // Same pending-request display as the scale combo. Disabled without a window (nothing reports a status). The
 // request is set for every pick, so choosing the current preset snaps a dragged window back; it is only reported
 // for saving when it differs from the preset the combo shows.
@@ -312,8 +336,8 @@ void drawSettings(OverlayState& state, const OverlaySources& sources) {
     drawAntiAliasing(state, sources);
     drawObjectMotion(state, sources);
     drawAnisotropy(state, sources);
+    drawStereo3d(state, sources);
     drawWindowSize(state, sources);
-
 }
 
 void drawCapture(OverlayState& state, const OverlaySources& sources) {

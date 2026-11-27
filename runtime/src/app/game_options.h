@@ -18,6 +18,7 @@
 #include "core/threads.h"
 #include "input/pad_script.h"
 #include "render/render_scale.h"
+#include "render/stereo_mode.h"
 #include "render/vk_device_choice.h"
 #include "render/window_size.h"
 #include "rsx/rsx_thread.h"
@@ -60,6 +61,7 @@ struct GameOptions {
     std::uint32_t resolution_scale = 1;
     AaMode aa_mode = AaMode::Msaa;
     std::uint32_t anisotropy = 1;  // 1 = off, else 2, 4, 8, 16
+    StereoMode stereo_mode = StereoMode::Off;
     VkDriverChoice vk_driver = VkDriverChoice::Auto;
     WindowSizePreset window_size = WindowSizePreset::Size720p;
     bool fullscreen = false;

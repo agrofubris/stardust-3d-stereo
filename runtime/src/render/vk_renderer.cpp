@@ -371,6 +371,8 @@ RsxRenderer::RsxRenderer(VkContext& context, RenderOptions options) : context_(c
     textures_ = std::make_unique<TextureCache>(context_, image_pool_);
     setAnisotropy(options_.anisotropy);
     if (anisotropy_ > 1) logInfo("sshd: render: anisotropic filtering {}x", anisotropy_);
+    stereo_mode_ = options_.stereo_mode;
+    if (stereo_mode_ != StereoMode::Off) logInfo("sshd: render: stereo 3D mode {}", stereoModeName(stereo_mode_));
     const VkDevice device = context_.device();
     if (options_.gpu_timing) {
         std::uint32_t family_count = 0;
@@ -457,6 +459,7 @@ RsxRenderer::~RsxRenderer() {
     pipelines_.reset();
     textures_.reset();
     if (placeholder_sampler_ != VK_NULL_HANDLE) vkDestroySampler(device, placeholder_sampler_, nullptr);
+    if (stereo_sampler_ != VK_NULL_HANDLE) vkDestroySampler(device, stereo_sampler_, nullptr);
     for (const Placeholder& placeholder : placeholders_) {
         if (placeholder.view != VK_NULL_HANDLE) vkDestroyImageView(device, placeholder.view, nullptr);
         if (placeholder.image != VK_NULL_HANDLE)
@@ -906,6 +909,26 @@ bool RsxRenderer::setAnisotropy(std::uint32_t level) {
         anisotropy_ = std::min(level, static_cast<std::uint32_t>(device_max));
     }
     if (textures_) textures_->setAnisotropy(anisotropy_);
+    return true;
+}
+
+void RsxRenderer::setStereoMode(StereoMode mode) { stereo_mode_ = mode; }
+
+bool RsxRenderer::ensureStereoSampler() {
+    if (stereo_sampler_ != VK_NULL_HANDLE) return true;
+    VkSamplerCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    info.magFilter = VK_FILTER_LINEAR;
+    info.minFilter = VK_FILTER_LINEAR;
+    info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (vkCreateSampler(context_.device(), &info, nullptr, &stereo_sampler_) != VK_SUCCESS) {
+        stereo_sampler_ = VK_NULL_HANDLE;
+        fail("vkCreateSampler failed for stereo present");
+        return false;
+    }
     return true;
 }
 
@@ -3421,6 +3444,7 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
     std::optional<AaMode> requested_aa_mode;
     std::optional<FrameGenTarget> requested_frame_gen;
     std::optional<bool> requested_object_motion;
+    std::optional<StereoMode> requested_stereo_mode;
     std::uint32_t requested_anisotropy = 0;
     if (presenter_ != nullptr && overlay_ != nullptr) {
         const PresentOverlayRequests requests = overlay_->onFlip(PresentFrameInfo{
@@ -3441,6 +3465,8 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
                                                          .max_multiplier = context_.frameGenerationMaxMultiplier()},
                 .object_motion_supported = objectMotionSupported(),
                 .object_motion = objectMotion(),
+                .stereo_mode = stereo_mode_,
+                .stereo_source_active = stereo_source_active_,
         });
         if (requests.dump_display) dump_this_flip_ = true;
         requested_scale = requests.resolution_scale;
@@ -3448,6 +3474,7 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
         requested_anisotropy = requests.anisotropy;
         requested_frame_gen = requests.frame_gen;
         requested_object_motion = requests.object_motion;
+        requested_stereo_mode = requests.stereo_mode;
         // The window is not part of the frame being recorded, so the request needs no deferral.
         if (requests.window_size) presenter_->requestWindowSize(*requests.window_size);
     }
@@ -3456,6 +3483,7 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
     const auto it = color_targets_.find(TargetKey{0, flip.offset});
     // Only an A8R8G8B8 target can be shown; any other format reads back as black.
     display_black_ = it == color_targets_.end() || it->second->format != VK_FORMAT_B8G8R8A8_UNORM;
+    stereo_source_active_ = !display_black_ && isStereoFramePacked(it->second->layout_width, it->second->layout_height);
     if (display_black_) {
         rsxNoteUnimplemented("state", "flip of non-render-target");
         display_width_ = flip.width * resolution_scale_;
@@ -3529,6 +3557,7 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
     if (requested_object_motion && valid()) setObjectMotion(*requested_object_motion);
     if (requested_anisotropy != 0 && valid()) setAnisotropy(requested_anisotropy);
     if (requested_frame_gen && valid()) setFrameGenTarget(*requested_frame_gen);
+    if (requested_stereo_mode && valid()) setStereoMode(*requested_stereo_mode);
     if (frame_gen_ && valid()) frame_gen_->tick();
 }
 
@@ -3618,6 +3647,97 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
     // TRANSFER_SRC_OPTIMAL. Left in that layout there are no reports, also while DLSS-G generates frames.
     const VkImageLayout final_layout =
             frame_gen_ && frame_gen_->loaded() ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    const bool stereo_present = source != nullptr && isStereoFramePacked(source->layout_width, source->layout_height) &&
+                                dst.view != VK_NULL_HANDLE && source->sampled;
+    if (stereo_present) {
+        std::uint32_t aspect_w = 16, aspect_h = 9;
+        stereoOutputAspect(stereo_mode_, aspect_w, aspect_h);
+        const PixelRect rect = letterboxRect(dst.width, dst.height, aspect_w, aspect_h);
+        const bool covers_image = rect.width == dst.width && rect.height == dst.height;
+        const VkPipeline pipeline = pipelines_->stereoPresentPipeline(dst.format);
+        if (pipeline != VK_NULL_HANDLE && ensureStereoSampler() && rect.width != 0 && rect.height != 0) {
+            if (!covers_image) {
+                barrierTo(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kTransfer, 0, kTransfer,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                const VkClearColorValue black = {{0.0f, 0.0f, 0.0f, 1.0f}};
+                const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdClearColorImage(cmd, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+                barrierTo(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kTransfer,
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+            } else {
+                barrierTo(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kTransfer, 0,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+            }
+            transition(*source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+            VkRenderingAttachmentInfo color_att{};
+            color_att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_att.imageView = dst.view;
+            color_att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color_att.loadOp = covers_image ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+            color_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            VkRenderingInfo render_info{};
+            render_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            render_info.renderArea = {{0, 0}, {dst.width, dst.height}};
+            render_info.layerCount = 1;
+            render_info.colorAttachmentCount = 1;
+            render_info.pColorAttachments = &color_att;
+            vkCmdBeginRendering(cmd, &render_info);
+
+            VkViewport viewport{};
+            viewport.x = static_cast<float>(rect.x);
+            viewport.y = static_cast<float>(rect.y);
+            viewport.width = static_cast<float>(rect.width);
+            viewport.height = static_cast<float>(rect.height);
+            viewport.minDepth = 0.0f;
+            viewport.maxDepth = 1.0f;
+            const VkRect2D scissor = {{rect.x, rect.y}, {rect.width, rect.height}};
+            vkCmdSetViewport(cmd, 0, 1, &viewport);
+            vkCmdSetScissor(cmd, 0, 1, &scissor);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+
+            VkDescriptorImageInfo image_info{};
+            image_info.sampler = stereo_sampler_;
+            image_info.imageView = source->view;
+            image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstBinding = 0;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &image_info;
+            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines_->layoutPassLayout(), 0, 1,
+                                      &write);
+
+            const StereoPassConstants constants{
+                    .mode = stereoShaderMode(stereo_mode_),
+                    .row_offset = 0,
+                    .eye_height_v = static_cast<float>(kPs3StereoEyeHeight) / static_cast<float>(kPs3StereoFrameHeight),
+                    .right_offset_v = static_cast<float>(kPs3StereoEyeHeight + kPs3StereoGapHeight) /
+                                      static_cast<float>(kPs3StereoFrameHeight),
+            };
+            vkCmdPushConstants(cmd, pipelines_->layoutPassLayout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
+                               &constants);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRendering(cmd);
+            invalidateDrawState();
+
+            if (overlay_ != nullptr && overlay_->wantsDraw()) {
+                barrierTo(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                overlay_->record(cmd, dst);
+                invalidateDrawState();
+            }
+            barrierTo(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_layout,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_NONE, 0);
+            return;
+        }
+    }
+
     barrierTo(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kTransfer, 0, kTransfer,
               VK_ACCESS_2_TRANSFER_WRITE_BIT);
 

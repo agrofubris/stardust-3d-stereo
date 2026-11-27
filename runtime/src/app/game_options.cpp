@@ -31,6 +31,7 @@ const std::string kUsage = std::format(
         "                [--dump-frames DIR] [--dump-frames-every K] [--shader-cache DIR]\n"
         "                [--resolution-scale N] [--aa-mode supersample|msaa|dlaa] [--vk-validation] [--no-window]\n"
         "                [--anisotropic-filter off|2|4|8|16] [--vk-driver auto|moltenvk|kosmickrisp]\n"
+        "                [--stereo-3d off|sbs-half|sbs-full|xview-half|xview-full|tab-half|tab-full|interlaced|interlaced-reversed]\n"
         "                [--window-size 540p|720p|900p|1080p|1440p|2160p]\n"
         "                [--object-motion on|off] [--fullscreen on|off]\n"
         "                [--frame-limit vsync|30|60|72|90|120|144|165|240|off] [--host-priorities on|off] [--yield-backoff on|off]\n"
@@ -63,9 +64,7 @@ std::string pathText(const std::filesystem::path& path) {
     return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
 }
 
-std::filesystem::path itemPath(const RawItem& item) {
-    return item.from_file ? item.path : pathFromUtf8(item.text);
-}
+std::filesystem::path itemPath(const RawItem& item) { return item.from_file ? item.path : pathFromUtf8(item.text); }
 
 // What the validators settle besides the GameOptions members: facts about which options were given, and the
 // text of the values whose messages quote it.
@@ -76,6 +75,7 @@ struct ParseState {
     bool resolution_scale_given = false;
     bool aa_mode_given = false;
     bool anisotropy_given = false;
+    bool stereo_mode_given = false;
     bool vk_driver_given = false;
     bool window_option_given = false;  // --window-size or --fullscreen
     bool pad_given = false;
@@ -346,6 +346,18 @@ bool setAnisotropicFilter(ParseState& state, std::string_view label, const RawIt
     return true;
 }
 
+bool setStereo3d(ParseState& state, std::string_view label, const RawItem& item, std::string& error) {
+    const std::optional<StereoMode> mode = parseStereoMode(item.text);
+    if (!mode) {
+        return fail(error, std::format("error: {} needs off, sbs-half, sbs-full, xview-half, xview-full, tab-half, "
+                                       "tab-full, interlaced or interlaced-reversed\n",
+                                       label));
+    }
+    state.options.stereo_mode = *mode;
+    state.stereo_mode_given = true;
+    return true;
+}
+
 bool setVkDriver(ParseState& state, std::string_view label, const RawItem& item, std::string& error) {
     const std::optional<VkDriverChoice> choice = parseVkDriverChoice(item.text);
     if (!choice) return fail(error, std::format("error: {} needs auto, moltenvk or kosmickrisp\n", label));
@@ -416,6 +428,7 @@ constexpr auto kEntries = std::to_array<OptionEntry>({
         {{"aa-mode", OptionKind::String, true, OptionNeeds::Renderer}, setAaMode},
         {{"object-motion", OptionKind::Switch, true, OptionNeeds::Renderer}, setSwitch<&GameOptions::object_motion>},
         {{"anisotropic-filter", OptionKind::String, true, OptionNeeds::Renderer}, setAnisotropicFilter},
+        {{"stereo-3d", OptionKind::String, true, OptionNeeds::Renderer}, setStereo3d},
         {{"vk-driver", OptionKind::String, false, OptionNeeds::Renderer}, setVkDriver},
         {{"window-size", OptionKind::String, true, OptionNeeds::Window}, setWindowSize},
         {{"fullscreen", OptionKind::Switch, true, OptionNeeds::Window}, setFullscreen},
@@ -631,11 +644,11 @@ std::optional<OptionsError> settle(ParseState& state, const std::string& file_no
     opt.render_vulkan = shape.render_vulkan;
     const bool render_option = !opt.dump_frames.empty() || state.dump_every_given || !opt.shader_cache.empty() ||
                                opt.vk_validation || state.resolution_scale_given || state.aa_mode_given ||
-                               state.anisotropy_given || state.vk_driver_given;
+                               state.anisotropy_given || state.stereo_mode_given || state.vk_driver_given;
     if (render_option && !opt.render_vulkan) {
         return combined(
                 "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-                "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n");
+                "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n");
     }
     if (!opt.spu_captures.empty() && opt.spu_capture.dir.empty()) {
         return combined("error: --spu-capture needs --spu-capture-dir\n");

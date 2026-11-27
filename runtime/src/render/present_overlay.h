@@ -12,6 +12,7 @@
 #include "render/frame_dump.h"
 #include "render/frame_gen.h"
 #include "render/render_scale.h"
+#include "render/stereo_mode.h"
 #include "render/vk_window.h"
 #include "render/window_size.h"
 
@@ -47,8 +48,10 @@ struct PresentFrameInfo {
     bool frame_gen_supported = false;           // the device and the presenter can run frame generation
     FrameGenTarget frame_gen_target = FrameGenTarget::Off;  // the requested target, which may not be active
     FrameGenStatus frame_gen;
-    bool object_motion_supported = false;  // the device can write per-object motion vectors
-    bool object_motion = false;            // object motion vectors are requested (they are used only with DLAA)
+    bool object_motion_supported = false;   // the device can write per-object motion vectors
+    bool object_motion = false;             // object motion vectors are requested (they are used only with DLAA)
+    std::optional<StereoMode> stereo_mode;  // the renderer's current stereoscopic 3D output mode; unset = unknown
+    bool stereo_source_active = false;      // true while the game is flipping a 3D frame-packed buffer
 };
 
 struct PresentOverlayRequests {
@@ -67,6 +70,8 @@ struct PresentOverlayRequests {
     std::optional<FrameGenTarget> frame_gen;
     // Object motion vectors on or off; unset = no change. Applied after the flip is submitted, like the AA mode.
     std::optional<bool> object_motion;
+    // New stereoscopic 3D output mode; unset = no change. Applied after the flip is submitted.
+    std::optional<StereoMode> stereo_mode;
 };
 
 // Drawn over the presented swapchain image only. Never called without a presenter, so it cannot reach

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <deque>
 #include <format>
@@ -141,6 +142,7 @@ constexpr std::uint32_t kVideoErrorUnsupportedDisplayMode = kVideoOutError + 6;
 constexpr std::uint32_t kVideoOutPrimary = 0;
 constexpr std::uint32_t kVideoOutSecondary = 1;
 constexpr std::uint8_t kResolution1080 = 1, kResolution720 = 2, kResolution480 = 4, kResolution576 = 5;
+constexpr std::uint8_t kResolution720Stereo3d = 0x81;  // CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING
 constexpr std::uint8_t kAspectAuto = 0, kAspect4x3 = 1, kAspect16x9 = 2;
 constexpr std::uint8_t kScanProgressive = 1;
 constexpr std::uint8_t kColorSpaceRgb = 1;
@@ -148,6 +150,7 @@ constexpr std::uint16_t kRefreshRate5994 = 1;
 constexpr std::uint32_t kSfoRes480 = 0x01, kSfoRes576 = 0x02, kSfoRes720 = 0x04, kSfoRes1080 = 0x08,
                         kSfoRes480Wide = 0x10, kSfoRes576Wide = 0x20;
 constexpr std::uint32_t kVideoStateSize = 16;
+constexpr float kDefaultScreenSizeInches = 40.0f;
 
 struct VideoMode {
     std::uint8_t resolution_id = kResolution720;
@@ -158,6 +161,8 @@ struct VideoMode {
 
 VideoMode g_video_mode;
 bool g_video_configured = false;
+// Read by kernel-free cellVideoOutGetResolution, so accesses are atomic.
+std::atomic<bool> g_video_stereo_3d{false};
 
 std::uint32_t sfoFlags(const char* key) {
     const auto it = gameParamSfo().ints.find(key);
@@ -198,7 +203,12 @@ constexpr ResolutionSize kResolutionSizes[] = {
         {0x64, 1280, 768},
 };
 
+constexpr ResolutionSize kStereo720Resolution = {kResolution720Stereo3d, 1280, 1470};
+
 const ResolutionSize* findResolution(std::uint32_t id) {
+    if (id == kResolution720Stereo3d && g_video_stereo_3d.load(std::memory_order_relaxed)) {
+        return &kStereo720Resolution;
+    }
     for (const ResolutionSize& size : kResolutionSizes) {
         if (size.id == id) return &size;
     }
@@ -214,10 +224,42 @@ bool sfoAllows(std::uint32_t resolution_id, std::uint32_t aspect) {
     switch (resolution_id) {
         case kResolution1080: return want_16x9 && (flags & kSfoRes1080);
         case kResolution720: return want_16x9 && (flags & kSfoRes720);
+        case kResolution720Stereo3d:
+            return g_video_stereo_3d.load(std::memory_order_relaxed) && want_16x9 && (flags & kSfoRes720);
         case kResolution480: return (want_4x3 && (flags & kSfoRes480)) || (want_16x9 && (flags & kSfoRes480Wide));
         case kResolution576: return (want_4x3 && (flags & kSfoRes576)) || (want_16x9 && (flags & kSfoRes576Wide));
         default: return false;
     }
+}
+
+// cellVideoOutGetNumberOfDevice(u32 videoOut): 1 for primary, 0 for secondary.
+void videoOutGetNumberOfDevice(SshdPpuContext* ctx, std::uint8_t*) {
+    const std::uint32_t video_out = argU32(ctx, 0);
+    if (video_out == kVideoOutPrimary) {
+        ctx->gpr[3] = 1;
+        return;
+    }
+    if (video_out == kVideoOutSecondary) {
+        ctx->gpr[3] = 0;
+        return;
+    }
+    ctx->gpr[3] = kVideoErrorUnsupportedVideoOut;
+}
+
+// cellVideoOutGetScreenSize(u32 videoOut, float* screenSize): diagonal size in inches for 3D stereo scaling.
+void videoOutGetScreenSize(SshdPpuContext* ctx, std::uint8_t* base) {
+    const std::uint32_t video_out = argU32(ctx, 0);
+    const std::uint32_t screen_size_addr = argU32(ctx, 1);
+    if (video_out != kVideoOutPrimary) {
+        ctx->gpr[3] = kVideoErrorUnsupportedVideoOut;
+        return;
+    }
+    if (screen_size_addr == 0) {
+        ctx->gpr[3] = kVideoErrorIllegalParameter;
+        return;
+    }
+    sshdWrite32(base, screen_size_addr, std::bit_cast<std::uint32_t>(kDefaultScreenSizeInches));
+    ctx->gpr[3] = kCellOk;
 }
 
 // cellVideoOutGetState(u32 videoOut, u32 deviceIndex, CellVideoOutState* state)
@@ -496,6 +538,7 @@ constexpr HleEntry kHandlers[] = {
         {kModule, 0x189a74da, "cellSysutilCheckCallback", checkCallback},
         {kModule, 0x220894e3, "cellSysutilEnableBgmPlayback", enableBgmPlayback},
         {kModule, 0x4692ab35, "cellAudioOutConfigure", audioOutConfigure},
+        {kModule, 0x75bbb672, "cellVideoOutGetNumberOfDevice", videoOutGetNumberOfDevice, true},
         {kModule, 0x887572d5, "cellVideoOutGetState", videoOutGetState},
         {kModule, 0x9d98afa0, "cellSysutilRegisterCallback", registerCallback},
         {kModule, 0xa11552f6, "cellSysutilGetBgmPlaybackStatus", getBgmPlaybackStatus, true},
@@ -506,6 +549,7 @@ constexpr HleEntry kHandlers[] = {
         {kModule, 0xe558748d, "cellVideoOutGetResolution", videoOutGetResolution, true},
         {kModule, 0xed5d96af, "cellAudioOutGetConfiguration", audioOutGetConfiguration},
         {kModule, 0xf4e3caa0, "cellAudioOutGetState", audioOutGetState},
+        {kAvconfExtModule, 0xfaa275a4, "cellVideoOutGetScreenSize", videoOutGetScreenSize, true},
 };
 
 }  // namespace
@@ -549,7 +593,12 @@ void resetCellSysutil() {
     setBgmEnableState(kBgmDisable);
     g_video_mode = {};
     g_video_configured = false;
+    g_video_stereo_3d.store(false, std::memory_order_relaxed);
     g_audio_out = {};
 }
+
+void setVideoOutStereo3dEnabled(bool enabled) { g_video_stereo_3d.store(enabled, std::memory_order_relaxed); }
+
+bool videoOutStereo3dEnabled() { return g_video_stereo_3d.load(std::memory_order_relaxed); }
 
 }  // namespace sshd

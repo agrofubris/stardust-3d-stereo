@@ -101,6 +101,11 @@ std::int32_t queueSysutilEvent(std::uint64_t status, std::uint64_t param);
 // Forgets the registered callbacks, the queue and the BGM state. Intended for tests.
 void resetCellSysutil();
 
+// Controls whether cellVideoOut advertises and accepts 720p 3D frame packing (resolution id 0x81, 1280x1470).
+// Defaults to false; resetCellSysutil() restores false.
+void setVideoOutStereo3dEnabled(bool enabled);
+bool videoOutStereo3dEnabled();
+
 // Handlers of the cellMsgDialog imports (cellSysutil module): Open2, Close and the progress bar
 // calls.
 std::span<const HleEntry> cellMsgDialogHandlers();

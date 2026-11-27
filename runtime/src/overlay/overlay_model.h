@@ -70,6 +70,7 @@ enum class OverlaySetting : std::uint8_t {
     ResolutionScale,
     AaMode,
     Anisotropy,
+    Stereo3d,
     WindowSize,
     FrameGen,
     ObjectMotion,
@@ -172,6 +173,9 @@ struct OverlayState {
     bool object_motion_supported = false;             // last value the renderer reported; the checkbox is listed
     bool object_motion = false;                       // last requested value the renderer reported
     std::optional<bool> object_motion_request;        // set by the panel, taken by DebugOverlay::onFlip
+    std::optional<StereoMode> stereo_mode;            // last stereo 3D output mode the renderer reported
+    bool stereo_source_active = false;                // last value the renderer reported (game outputting 3D)
+    std::optional<StereoMode> stereo_mode_request;    // set by the panel, taken by DebugOverlay::onFlip
 
     // Stores what the renderer reported for frame generation and keeps frame_gen_last_active.
     void setFrameGen(bool supported, FrameGenTarget target, const FrameGenStatus& status);

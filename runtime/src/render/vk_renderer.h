@@ -24,6 +24,7 @@
 #include "render/image_pool.h"
 #include "render/present_overlay.h"
 #include "render/render_scale.h"
+#include "render/stereo_mode.h"
 #include "render/vk_context.h"
 #include "render/vk_pipelines.h"
 #include "render/vk_textures.h"
@@ -117,6 +118,8 @@ struct RenderOptions {
     // Forced anisotropic filtering level: 1 (off), 2, 4, 8 or 16; anything else makes the renderer invalid. A device
     // without the samplerAnisotropy feature keeps 1; a lower device maximum clamps the level (see anisotropy()).
     std::uint32_t anisotropy = 1;
+    // Stereoscopic 3D present mode used when the game flips a 720p 3D frame-packed display buffer.
+    StereoMode stereo_mode = StereoMode::Off;
     // Time every rendering instance on the GPU with timestamp queries (see GpuTimingFrame). Off creates no query
     // pool and records no extra command. Costs two timestamp commands per instance, so it is a diagnostic.
     bool gpu_timing = false;
@@ -309,6 +312,9 @@ public:
     // use them. False and no change for a level not in kAnisotropyLevels. Renderer thread, between commands.
     bool setAnisotropy(std::uint32_t level);
 
+    StereoMode stereoMode() const { return stereo_mode_; }
+    void setStereoMode(StereoMode mode);
+
     // GpuTimingFrames of the frames whose fences have been waited for since the last call, oldest first; empty
     // unless RenderOptions::gpu_timing is set and available. Call drainGpuTiming() first to get the frames still in
     // flight. Renderer thread.
@@ -474,6 +480,7 @@ private:
     // slot's fence has signaled. False (and fail()) when the allocation fails.
     bool allocUpload(std::size_t size, UploadRef& out);
     bool ensurePlaceholder();
+    bool ensureStereoSampler();
     bool prepareTextures(const RsxDraw& draw, const DrawShaders& shaders, RenderTarget& color, bool sidecar_pass,
                          VkDescriptorImageInfo (&infos)[kFpTextureUnitCount], float (&scales)[kFpTextureUnitCount][4]);
     bool vertexFormatSupported(VkFormat format);
@@ -540,6 +547,9 @@ private:
     std::uint32_t fg_scene_width_ = 0, fg_scene_height_ = 0;  // of the last tagged inputs, for the reset on a change
     std::uint32_t anisotropy_ = 1;
     bool anisotropy_unavailable_logged_ = false;
+    StereoMode stereo_mode_ = StereoMode::Off;
+    bool stereo_source_active_ = false;
+    VkSampler stereo_sampler_ = VK_NULL_HANDLE;
     FrameGenTarget frame_gen_target_ = FrameGenTarget::Off;
     FrameGenTarget frame_gen_noted_ = FrameGenTarget::Off;  // the target noteFrameGenTarget() last logged
     // Null without frame generation support or a presenter. Destroyed first: its thread calls into Streamline.

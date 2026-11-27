@@ -31,6 +31,8 @@ constexpr std::uint64_t kLayoutColorFragmentKey = 0x4C41594F434Full;
 constexpr std::uint64_t kLayoutDepthFragmentKey = 0x4C4159444550ull;
 constexpr std::uint64_t kLayoutDepthStencilFragmentKey = 0x4C4159445354ull;
 constexpr std::uint64_t kLayoutDepthStencilExportFragmentKey = 0x4C4159445345ull;
+constexpr std::uint64_t kStereoVertexKey = 0x53544552454F56ull;
+constexpr std::uint64_t kStereoFragmentKey = 0x53544552454F46ull;
 // Mixed into the cache key of the object motion variants of a translated program.
 constexpr std::uint32_t kObjectMotionKeyMix = 0x4D4F5456u;
 
@@ -45,6 +47,54 @@ constexpr const char* kClearFragmentGlsl = R"(#version 450
 layout(push_constant) uniform Clear { vec4 color; } clear;
 layout(location = 0) out vec4 out_color;
 void main() { out_color = clear.color; }
+)";
+
+constexpr const char* kStereoVertexGlsl = R"(#version 450
+layout(location = 0) out vec2 v_uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+  v_uv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+// Unpacks an HDMI 1.4 720p 3D frame-packed buffer (left eye on top, 30-line gap, right eye on bottom)
+// into LeftOnly (0), SBS (1), Cross-View (2), TAB (3), Interlaced (4), or Interlaced Reversed (5).
+constexpr const char* kStereoFragmentGlsl = R"(#version 450
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(push_constant) uniform Stereo {
+  int mode;
+  int row_offset;
+  float eye_height_v;
+  float right_offset_v;
+} pc;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 out_color;
+void main() {
+  bool right = false;
+  float u = v_uv.x;
+  float v_eye = v_uv.y;
+  if (pc.mode == 1) {
+    right = v_uv.x >= 0.5;
+    u = right ? (v_uv.x - 0.5) * 2.0 : v_uv.x * 2.0;
+  } else if (pc.mode == 2) {
+    right = v_uv.x < 0.5;
+    u = (v_uv.x >= 0.5) ? (v_uv.x - 0.5) * 2.0 : v_uv.x * 2.0;
+  } else if (pc.mode == 3) {
+    right = v_uv.y >= 0.5;
+    v_eye = right ? (v_uv.y - 0.5) * 2.0 : v_uv.y * 2.0;
+  } else if (pc.mode == 4 || pc.mode == 5) {
+    int parity = (int(floor(gl_FragCoord.y)) + pc.row_offset) & 1;
+    right = (pc.mode == 4) ? (parity == 1) : (parity == 0);
+  }
+  ivec2 tex_size = textureSize(src_tex, 0);
+  float half_texel_y = 0.5 / float(max(tex_size.y, 1));
+  float eye_base = right ? pc.right_offset_v : 0.0;
+  float v = clamp(eye_base + v_eye * pc.eye_height_v,
+                  eye_base + half_texel_y,
+                  eye_base + pc.eye_height_v - half_texel_y);
+  out_color = texture(src_tex, vec2(u, v));
+}
 )";
 
 // RSX reads a Z24S8 word as A8R8G8B8 texel bytes: A = depth bits 23..16, R = 15..8, G = 7..0, B = stencil
@@ -248,6 +298,7 @@ DrawPipelines::~DrawPipelines() {
     for (auto& [key, pipeline] : clear_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (auto& [key, pipeline] : layout_color_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (auto& [key, pipeline] : layout_depth_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
+    for (auto& [key, pipeline] : stereo_present_pipelines_) vkDestroyPipeline(device, pipeline, nullptr);
     for (const VkPipeline pipeline : depth_convert_pipelines_) {
         if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
     }
@@ -260,6 +311,8 @@ DrawPipelines::~DrawPipelines() {
     for (const VkShaderModule module : layout_shaders_) {
         if (module != VK_NULL_HANDLE) vkDestroyShaderModule(device, module, nullptr);
     }
+    if (stereo_vertex_ != VK_NULL_HANDLE) vkDestroyShaderModule(device, stereo_vertex_, nullptr);
+    if (stereo_fragment_ != VK_NULL_HANDLE) vkDestroyShaderModule(device, stereo_fragment_, nullptr);
     if (layout_pass_layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout_pass_layout_, nullptr);
     if (layout_pass_set_layout_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(device, layout_pass_set_layout_, nullptr);
@@ -396,8 +449,8 @@ std::uint32_t drawTextureTypes(const RsxDraw& draw) {
 const DrawPipelines::Program* DrawPipelines::fragmentProgram(const RsxDraw& draw, std::uint32_t texture_types,
                                                              bool object_motion) {
     const bool point_sprite = draw.primitive == RsxPrimitive::Points;
-    const FragmentKey key{draw.fp_hash, draw.fp_control, draw.texcoord_control, texture_types, object_motion,
-                          point_sprite};
+    const FragmentKey key{draw.fp_hash,  draw.fp_control, draw.texcoord_control,
+                          texture_types, object_motion,   point_sprite};
     auto it = fragment_programs_.find(key);
     if (it == fragment_programs_.end()) {
         auto program = std::make_unique<Program>();
@@ -408,11 +461,10 @@ const DrawPipelines::Program* DrawPipelines::fragmentProgram(const RsxDraw& draw
                                                        texture_types, object_motion, point_sprite);
             program->notes = std::move(glsl.unimplemented);
             if (glsl.ok) {
-                auto spirv = compileGlsl(ShaderStage::Fragment, glsl.glsl,
-                                         mixKey(mixKey(draw.fp_hash, draw.fp_control, draw.texcoord_control),
-                                                texture_types,
-                                                (object_motion ? kObjectMotionKeyMix : 0) ^
-                                                        (point_sprite ? 0x50534B54u : 0u)));
+                auto spirv = compileGlsl(
+                        ShaderStage::Fragment, glsl.glsl,
+                        mixKey(mixKey(draw.fp_hash, draw.fp_control, draw.texcoord_control), texture_types,
+                               (object_motion ? kObjectMotionKeyMix : 0) ^ (point_sprite ? 0x50534B54u : 0u)));
                 if (spirv) {
                     program->module = createModule(context_.device(), *spirv);
                     program->ok = program->module != VK_NULL_HANDLE;
@@ -902,6 +954,96 @@ VkPipeline DrawPipelines::layoutDepthPipeline(VkFormat depth_format) {
     if (fragment == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     const VkPipeline pipeline = createFullTargetPipeline(fragment, VK_FORMAT_UNDEFINED, depth_format);
     if (pipeline != VK_NULL_HANDLE) layout_depth_pipelines_.emplace(depth_format, pipeline);
+    return pipeline;
+}
+
+VkPipeline DrawPipelines::stereoPresentPipeline(VkFormat color_format) {
+    const auto cached = stereo_present_pipelines_.find(color_format);
+    if (cached != stereo_present_pipelines_.end()) return cached->second;
+    if (!createLayoutPassObjects()) return VK_NULL_HANDLE;
+    if (stereo_vertex_ == VK_NULL_HANDLE) {
+        auto vertex = compileGlsl(ShaderStage::Vertex, kStereoVertexGlsl, kStereoVertexKey);
+        auto fragment = compileGlsl(ShaderStage::Fragment, kStereoFragmentGlsl, kStereoFragmentKey);
+        if (!vertex || !fragment) {
+            fail("the stereo present shaders did not compile: " + (!vertex ? vertex.error() : fragment.error()));
+            return VK_NULL_HANDLE;
+        }
+        stereo_vertex_ = createModule(context_.device(), *vertex);
+        stereo_fragment_ = createModule(context_.device(), *fragment);
+        if (stereo_vertex_ == VK_NULL_HANDLE || stereo_fragment_ == VK_NULL_HANDLE) {
+            fail("vkCreateShaderModule failed");
+            return VK_NULL_HANDLE;
+        }
+    }
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = stereo_vertex_;
+    stages[0].pName = "main";
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = stereo_fragment_;
+    stages[1].pName = "main";
+
+    VkPipelineVertexInputStateCreateInfo vertex_input{};
+    vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+    depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth_stencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+    VkPipelineColorBlendAttachmentState attachment{};
+    attachment.colorWriteMask =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &attachment;
+
+    constexpr VkDynamicState kDynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = static_cast<std::uint32_t>(std::size(kDynamic));
+    dynamic.pDynamicStates = kDynamic;
+
+    VkPipelineRenderingCreateInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &color_format;
+
+    VkGraphicsPipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.pNext = &rendering;
+    info.stageCount = 2;
+    info.pStages = stages;
+    info.pVertexInputState = &vertex_input;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depth_stencil;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = layout_pass_layout_;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (createPipeline(info, &pipeline) != VK_SUCCESS) {
+        fail("vkCreateGraphicsPipelines failed");
+        return VK_NULL_HANDLE;
+    }
+    stereo_present_pipelines_.emplace(color_format, pipeline);
     return pipeline;
 }
 
