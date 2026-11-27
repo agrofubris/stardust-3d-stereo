@@ -1,127 +1,112 @@
-# Project Stardust — Super Stardust HD Recompilation
+# Super Stardust HD — 3D Stereo Edition (Project Stardust)
 
-Project Stardust is an open-source, title-specific recompilation project for **Super Stardust HD on
-PlayStation 3 (NPEA00014)**. Its tools translate the supported game's PowerPC and SPU code to native
-code and link it with a Windows runtime. It is not an emulator, a general PS3 converter, or a game
-download.
+Play **Super Stardust HD (PS3, NPEA00014)** natively on Windows in **real stereoscopic 3D**: on a passive 3D monitor,
+a 3D TV or projector, a wide SBS display, or via cross-eyed / parallel free-viewing.
 
-**Current release: [`0.1.0-alpha.2`](https://github.com/thelastant/project-stardust/releases/tag/v0.1.0-alpha.2)
-— source and builder only.** The ZIP does not contain a playable game binary. Users supply their own
-supported game and firmware files and build locally. The current stereo branch adds the Windows
-launcher and native stereo output. See [Project status](#project-status) for testing and known issues.
+This is the stereoscopic 3D edition of [Project Stardust](https://github.com/thelastant/project-stardust) by
+[thelastant](https://github.com/thelastant), a static recompilation of the PS3 game's PPU and SPU code into a native
+Windows executable. Because Super Stardust HD natively supports PlayStation 3 720p stereoscopic 3D, this edition
+exposes `CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING` to the game and unpacks its real left- and right-eye renders
+directly in the Vulkan present pass — no depth-buffer reconstruction, no 2D-to-3D conversion.
 
-## Build from Command Prompt
+![Planet Lave in side-by-side 3D: ship firing inside the orbital shield](docs/screenshots/lave_ship_sbs.jpg)
 
-Use the command-prompt script. It asks for the decrypted `EBOOT.ELF` from **Super Stardust HD
-NPEA00014 updated to game version 6.00**, and the PS3 firmware **4.93** `PS3UPDAT.PUP`. You can
-paste or drag paths into the prompts, or pass both paths as arguments:
+*Planet Lave. Full side by side, left eye on the left: view it on a 3D display, in a VR viewer, or with the parallel
+free-viewing method. More [below](#screenshots).*
+
+> [!NOTE]
+> **Unofficial fan project.** Not affiliated with or endorsed by Sony Interactive Entertainment or Housemarque.
+> **No game files, firmware, keys, or prebuilt game binaries are included**: you must supply your own decrypted
+> `EBOOT.ELF` from **Super Stardust HD NPEA00014 (update 6.00)** and PS3 system software **4.93** (`PS3UPDAT.PUP`).
+> The builder recompiles the game locally on your PC from your own files.
+
+> [!IMPORTANT]
+> **Built with heavy AI assistance.** The stereo 3D output pipeline, Windows launcher, and SPURS concurrency fix in this
+> edition were developed with AI coding assistants directed, tested, and reviewed by agrofubris, building on thelastant's
+> upstream Project Stardust. Please report issues specific to this 3D edition here, not upstream.
+
+## What this edition adds
+
+Built on top of upstream [Project Stardust](https://github.com/thelastant/project-stardust) (`0.1.0-alpha.2`):
+
+- **Native PS3 Stereoscopic 3D**: Exposes PS3 720p 3D frame-packing (`1280×1470`) to the game and unpacks both eyes into
+  9 Vulkan output modes: **Side-by-Side** (Half & Full), **Top-and-Bottom** (Half & Full), **Cross-View** (Half & Full),
+  **Interlaced** & **Interlaced (Reversed)** (with window-position row-parity tracking), and **Off (2D)**.
+- **3D-friendly menus & overlays**: 2D boot/title screens are duplicated into both eyes at zero parallax when stereo is
+  active so 3D TVs and projectors stay readable, and the `F1` debug overlay and save dialogs are composited per-eye with
+  remapped mouse coordinates.
+- **Native Windows Launcher** (`Stardust Launcher.exe` / `Play.cmd`): Stardust-themed settings launcher to configure
+  stereo mode, resolution scale (up to 4×), window size, fullscreen, anti-aliasing, anisotropic filtering, and frame
+  limiter before launching.
+- **SPURS gameplay hang fix** (also submitted upstream as
+  [PR #1](https://github.com/thelastant/project-stardust/pull/1)): Replaces blind atomic stores in
+  `ReservationTable::putllc()` and `storeConditional()` with atomic compare-and-swap, resolving the
+  `CellSpursTaskset.cc:423` / `shutdown_completion_event.c:124` SPURS abort during gameplay.
+- **Native Windows gamepads & Visual Studio 2022 build support**.
+
+## Screenshots
+
+Full side by side (`sbs-full`), left eye on the left, captured at 2× internal resolution scale directly from the game's
+native 3D frame-packed output.
+
+![Asteroids orbiting Planet Lave in side-by-side 3D](docs/screenshots/lave_asteroids_sbs.jpg)
+![Arcade planet select menu in side-by-side 3D](docs/screenshots/arcade_menu_sbs.jpg)
+
+## Build from Command Prompt (Windows)
+
+Install the Windows prerequisites first: **Visual Studio 2022 or later** (with C++ desktop tools and Windows SDK),
+**LunarG Vulkan SDK**, **Python 3.10+**, **Git**, and **PowerShell 7**. Clang, CMake, Ninja, and pinned build
+dependencies are fetched and SHA-256 verified automatically.
+
+Run `run.cmd` and pass (or drag-and-drop when prompted) your decrypted `EBOOT.ELF` (**Super Stardust HD NPEA00014
+update 6.00**) and PS3 firmware **4.93** `PS3UPDAT.PUP`:
 
 ```bat
 run.cmd "C:\path\to\EBOOT.ELF" "C:\path\to\PS3UPDAT.PUP"
 ```
 
-Install the Windows requirements first: Visual Studio 2022 or later with the C++ tools and Windows SDK,
-LunarG Vulkan SDK, Python 3.10+, Git, and PowerShell 7. Clang, CMake, Ninja, and pinned build
-dependencies are fetched or verified as needed. The command checks the inputs, recompiles the game,
-builds and tests the PC version, and puts it in `ProjectStardust\`:
+The builder checks your inputs, recompiles the game locally, runs the test suite, and outputs a portable folder in
+`ProjectStardust\`:
 
-   ```
-    ProjectStardust\
-      SUPER STARDUST HD.exe     the game
-      Stardust Launcher.exe    display settings and Play
-      *.dll                     runtime libraries loaded beside the executable
-      Play.cmd                  opens the launcher
-      config.json               portable paths and your saved settings
-      NPEA00014\USRDIR\...      your game data
-      data\libsre.reloc.elf     firmware module
-      saves\                    save data
-      cache\shaders\            shader cache
-      fonts\  licenses\         UI font and dependency notices
-      Logs\run.log              the game's log (written on every launch)
-    ```
+```text
+ProjectStardust\
+  SUPER STARDUST HD.exe     the recompiled game
+  Stardust Launcher.exe     display & stereo settings launcher
+  *.dll                     runtime libraries
+  Play.cmd                  opens the launcher
+  config.json               portable paths and saved settings
+  NPEA00014\USRDIR\...      your local game data
+  data\libsre.reloc.elf     relocated firmware module
+  saves\                    save data
+  cache\shaders\            shader cache
+  fonts\  licenses\         UI font and dependency notices
+  Logs\run.log              runtime log
+```
 
-The final executable is `SUPER STARDUST HD.exe`. If `ICON0.PNG` and/or `PIC0.PNG` are present beside
-the selected game's `NPEA00014` folder, the builder copies them into the local game folder and embeds
-them in the executable. The desktop shortcut uses the executable's icon. These title assets are
-never included in the repository or source ZIP.
+Your original game and firmware files remain untouched and are never uploaded. For full input-file details and
+troubleshooting, see [Getting your files](docs/getting-files.md), [Runtime options](docs/runtime-options.md), and
+[Troubleshooting](docs/troubleshooting.md).
 
-Build intermediates stay under `build\setup-release\`; generated conversion files stay under
-`generated\`. After a successful build, open the desktop shortcut or `Play.cmd`. The launcher
-saves the selected display settings and starts the game when you choose **Play**. The builder keeps
-your original game and firmware files in place and retains saves and settings when rebuilding.
+## Playing in Stereoscopic 3D
 
-The default build fetches pinned toolchain, FFmpeg, GameInput development files, and (when no local
-key source is configured) the pinned firmware key-source files. Each download is verified by
-SHA-256 and stays in ignored local folders. Optional NVIDIA Streamline/DLSS support is off in the
-standard CLI build and is not included in the release archive.
-
-Your original game and firmware files remain where they are and are never uploaded. A local game-data
-copy and generated build files stay in ignored project folders.
-
-For the exact input-file requirements and privacy details, see [Getting your files](docs/getting-files.md)
-and [Privacy](docs/privacy.md). If the build stops, read the displayed command output and
-[Troubleshooting](docs/troubleshooting.md). You can
-also follow the [manual Windows build steps](docs/building.md#windows-requirements).
-
-For the project’s detailed development/provenance record—including the conversion pipeline,
-reference repositories, tools, pinned dependencies, tests, and release boundaries—see
-[How the project was built](docs/how-the-project-was-built.md).
-
-## Stereoscopic 3D
-
-1. Open `Play.cmd` or the desktop shortcut. Pick **Stereo output** in the launcher and click **Play**.
-2. At the title screen, press **Start** (**V** on the default keyboard layout), then select
-   **Play in 3D** with **Circle** (**X** on the keyboard). This tells the game to render both eyes.
+1. Open `Play.cmd` (or `Stardust Launcher.exe`). Pick your **Stereo output** mode and click **Play**.
+2. At the title screen, press **Start** (**V** on the default keyboard layout), then choose **Play in 3D** with
+   **Circle** (**X** on the keyboard) so the game renders both eyes.
 
 | Display | Launcher mode |
 | --- | --- |
-| Passive 3D monitor | **Interlaced** or **Interlaced (Reversed)**. Start fullscreen at the display's native resolution. |
-| 3D TV or projector | **Side-by-Side (Half)** or **Top-and-Bottom (Half)**. Select the same mode on the display. |
-| Wide SBS display or viewer | **Side-by-Side (Full)** |
-| Cross-eyed free viewing | **Cross-View** |
+| Passive 3D monitor | **Interlaced** or **Interlaced (Reversed)** (fullscreen at native resolution) |
+| 3D TV or projector | **Side-by-Side (Half)** or **Top-and-Bottom (Half)** |
+| Wide SBS display or VR viewer | **Side-by-Side (Full)** |
+| Cross-eyed free viewing | **Cross-View (Half)** or **Cross-View (Full)** |
 
-## Supported inputs
+You can also switch stereo modes live in-game from the **F1** overlay (`Stereoscopic 3D`).
 
-- The decrypted `EBOOT.ELF` from **Super Stardust HD NPEA00014 game update 6.00**. Keep it with your
-  own game files; the command stages a local copy into `ProjectStardust\NPEA00014\`. The executable
-  must match the size and SHA-256 pin in `config/target.json`.
-- PlayStation 3 system software **4.93**, supplied as `PS3UPDAT.PUP`
-- Windows x64 development environment: Visual Studio 2022 or later with the C++ tools and Windows SDK,
-  LunarG Vulkan SDK, Python 3.10+, Git, and PowerShell 7. LLVM/Clang, CMake and Ninja
-  come from `tools/fetch-toolchain.ps1`. See [Windows requirements](docs/building.md#windows-requirements).
+## Credits & License
 
-The game update 6.00 executable is checked against the target pin. Firmware 4.93 contents and
-extracted components are validated by the project's decrypt tool. Other game IDs, executable
-updates, and firmware versions are not supported.
+- **Upstream recompilation & runtime:** [thelastant/project-stardust](https://github.com/thelastant/project-stardust)
+  (ISC license — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **3D Stereo edition & launcher:** [agrofubris](https://github.com/agrofubris).
 
-## Project status
-
-The maintainer completed a playthrough on Windows and verified interlaced eye order on their
-display. The gameplay hang reported for the upstream alpha remains open. See [Status](docs/status.md)
-for test coverage and limitations.
-See [Project overview](docs/project-overview.md) for the architecture, source contents, licensing,
-and what the source release deliberately excludes.
-
-## Purpose, licensing, and privacy
-
-This open-source project contains a title-specific recompiler, runtime, build tools, tests, and
-documentation. It recompiles one supported Super Stardust HD executable into native PC code; it is
-not a general-purpose PS3 converter. Project code is under the ISC license in `LICENSE`. Third-party
-source and dependency terms are listed in `THIRD_PARTY_NOTICES.md`; each component retains its own
-license. No third-party vendor SDK or runtime is included in the source release.
-
-The repository and source ZIP do not include game executables, firmware, cryptographic keys, saves,
-generated game code, or PlayStation artwork. Users must provide their own lawful game and firmware
-inputs. The title name is used only to identify compatibility. This is an unofficial project, not
-affiliated with or endorsed by Sony. This notice is not legal advice or a guarantee that all uses are
-lawful in every jurisdiction.
-
-The builder processes selected paths locally. Build tools may download pinned third-party
-dependencies; they do not send selected game or firmware files to this project's authors.
-Review [Third-party notices](THIRD_PARTY_NOTICES.md) for dependency terms.
-
-## Development
-
-See [Project overview](docs/project-overview.md), [Building](docs/building.md), [Tests](docs/tests.md),
-and `AGENTS.md` for developer instructions.
-See [Release criteria](docs/release-criteria.md) for the project's verification policy.
+Project code is under the ISC license in [LICENSE](LICENSE), covering the code only and granting no rights in the game
+or its data. Super Stardust HD and PlayStation are trademarks of their respective owners.
