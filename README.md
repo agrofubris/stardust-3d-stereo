@@ -20,7 +20,7 @@ paste or drag paths into the prompts, or pass both paths as arguments:
 run.cmd "C:\path\to\EBOOT.ELF" "C:\path\to\PS3UPDAT.PUP"
 ```
 
-Install the Windows requirements first: Visual Studio 2026 with the C++ tools and Windows SDK,
+Install the Windows requirements first: Visual Studio 2022 or later with the C++ tools and Windows SDK,
 LunarG Vulkan SDK, Python 3.10+, Git, and PowerShell 7. Clang, CMake, Ninja, and pinned build
 dependencies are fetched or verified as needed. The command checks the inputs, recompiles the game,
 builds and tests the PC version, and puts it in `ProjectStardust\`:
@@ -60,7 +60,7 @@ copy and generated build files stay in ignored project folders.
 For the exact input-file requirements and privacy details, see [Getting your files](docs/getting-files.md)
 and [Privacy](docs/privacy.md). If the build stops, read the displayed command output and
 [Troubleshooting](docs/troubleshooting.md). You can
-also follow the [manual Windows build steps](docs/building.md#windows).
+also follow the [manual Windows build steps](docs/building.md#windows-requirements).
 
 For the project’s detailed development/provenance record—including the conversion pipeline,
 reference repositories, tools, pinned dependencies, tests, and release boundaries—see
@@ -72,9 +72,9 @@ reference repositories, tools, pinned dependencies, tests, and release boundarie
   own game files; the command stages a local copy into `ProjectStardust\NPEA00014\`. The executable
   must match the size and SHA-256 pin in `config/target.json`.
 - PlayStation 3 system software **4.93**, supplied as `PS3UPDAT.PUP`
-- Windows x64 development environment: Visual Studio 2026 with the C++ tools and Windows SDK,
+- Windows x64 development environment: Visual Studio 2022 or later with the C++ tools and Windows SDK,
   LunarG Vulkan SDK, Python 3.10+, Git, and PowerShell 7. LLVM/Clang, CMake and Ninja
-  come from `tools/fetch-toolchain.ps1`. See [Windows requirements](docs/building.md#windows).
+  come from `tools/fetch-toolchain.ps1`. See [Windows requirements](docs/building.md#windows-requirements).
 
 The game update 6.00 executable is checked against the target pin. Firmware 4.93 contents and
 extracted components are validated by the project's decrypt tool. Other game IDs, executable

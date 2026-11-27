@@ -2,9 +2,10 @@
 
 ## Setup says a prerequisite is missing
 
-Install the Windows prerequisites listed in [Building](building.md#windows), including PowerShell 7,
-Visual Studio 2026 with the Windows SDK, LLVM/Clang, CMake 3.29 or newer, Ninja, Git, and the Vulkan
-SDK. Install the `VSSetup` PowerShell module for the current user:
+Install the Windows prerequisites listed in [Building](building.md#windows-requirements),
+including Visual Studio 2022 or later with the C++ tools and Windows SDK. If the build cannot
+find an existing installation through `vswhere.exe`, install the optional `VSSetup` PowerShell
+module for the current user:
 
 ```powershell
 Install-Module VSSetup -Scope CurrentUser
@@ -50,9 +51,9 @@ failed integrity check by substituting an unverified file.
 
 ## GameInput installation is cancelled or fails
 
-The build fetches the pinned GameInput package and links its static loader. Install the runtime from the
-package's `redist/GameInputRedist.msi` if controller input does not work; the build itself does not
-need administrator rights.
+The build fetches the pinned GameInput package and links its static loader. XInput and DirectInput
+work without the GameInput runtime. Install the package's `redist/GameInputRedist.msi` to enable
+GameInput mappings.
 
 ## The compiler runs out of memory
 

@@ -63,6 +63,7 @@ struct GamepadDeviceInfo {
     bool rumble = false;       // has the low/high frequency motors
     std::string pnp_path;      // UTF-8; empty if the backend has none
     std::string display_name;  // UTF-8; may be empty
+    bool xinput_compatible = false;  // this GameInput device is also exposed through XInput
 };
 
 // What the process knows about Steam without the Steamworks SDK.
@@ -86,6 +87,7 @@ struct SteamContext {
 class GamepadBackend {
 public:
     virtual ~GamepadBackend() = default;
+    virtual void pollDevices() {}  // for sources without device-change callbacks
     virtual std::string description() const = 0;           // for the start line
     virtual std::uint64_t deviceGeneration() const = 0;    // grows on every arrival or removal
     virtual std::vector<GamepadDeviceInfo> devices() = 0;  // connected devices, arrival order

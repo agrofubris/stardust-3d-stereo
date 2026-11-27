@@ -1250,7 +1250,7 @@ void testHubThreadUnavailable() {
                 return std::unexpected("no runtime");
             },
             state, {});
-    CHECK(log.waitFor("sshd: pad: gameinput unavailable: no runtime; gamepads disabled"));
+    CHECK(log.waitFor("sshd: pad: backend unavailable: no runtime; gamepads disabled"));
     CHECK(log.lines().size() == 1);
     CHECK(!state->gamepadConnected());
 }
@@ -1325,7 +1325,7 @@ void testHubThreadStartLinesWithProbe() {
     const std::vector<std::string> lines = log.lines();
     CHECK(lines.size() == 5);
     if (lines.size() == 5) {
-        CHECK(lines[0].ends_with("sshd: pad: gameinput fake"));
+        CHECK(lines[0].ends_with("sshd: pad: backend fake"));
         CHECK(lines[1].ends_with("sshd: pad: steam overlay loaded; SteamGameId=42"));
         CHECK(lines[2].ends_with("sshd: pad: probe SteamVirtualGamepadInfo unset"));
         CHECK(lines[3].ends_with("sshd: pad: gamepad 045e:028e used"));

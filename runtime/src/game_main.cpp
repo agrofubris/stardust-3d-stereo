@@ -51,6 +51,7 @@
 #include "hle/save_dialog.h"
 #if defined(_WIN32)
 #include "input/gameinput_backend.h"
+#include "input/windows_gamepad_backend.h"
 #elif defined(__APPLE__)
 #include "input/gamecontroller_backend.h"
 #endif
@@ -1004,7 +1005,7 @@ int main(int argc, char** argv) {
     if (sshd::padUsesGamepad(opt.pad) || opt.pad_probe) {
         sshd::startGamepadHub(
                 []() -> std::expected<std::shared_ptr<sshd::GamepadBackend>, std::string> {
-                    return sshd::makeGameInputBackend({});
+                    return sshd::makeWindowsGamepadBackend();
                 },
                 sshd::padUsesGamepad(opt.pad) ? keyboard : nullptr,
                 {.is_foreground = sshd::processOwnsForegroundWindow,

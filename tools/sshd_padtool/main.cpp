@@ -1,9 +1,9 @@
 // sshd_padtool: gamepad utilities for the runtime. Subcommands:
-//   devices                         the GameInput source, the Steam context and every game controller
+//   devices                         the Windows input backends, the Steam context and every game controller
 //   watch [--seconds N] [--raw]     print a line per change of every device's reading (default 10 s)
 //   rumble [--seconds N]            run each rumble motor of every pad for N seconds each (default 1)
 // Reads in the background too (the console window belongs to another process).
-// Exits 0 on success, 1 when GameInput is unavailable, 2 on a usage error.
+// Exits 0 on success, 1 when raw GameInput is unavailable, 2 on a usage error.
 
 #include <algorithm>
 #include <charconv>
@@ -27,6 +27,7 @@
 #include "core/sleeper.h"
 #include "input/gameinput_backend.h"
 #include "input/gamepad_probe.h"
+#include "input/windows_gamepad_backend.h"
 
 namespace {
 
@@ -47,11 +48,11 @@ void printUsage() {
             "usage: sshd_padtool devices\n"
             "       sshd_padtool watch [--seconds N] [--raw]\n"
             "       sshd_padtool rumble [--seconds N]\n"
-            "  devices   the GameInput source, the Steam context and one line per game controller:\n"
+            "  devices   the Windows input backends, the Steam context and one line per game controller:\n"
             "            id vid:pid kinds rumble yes|no \"name\" path\n"
             "  watch     poll every device every 10 ms and print a line per change (default 10 s);\n"
             "            sticks and triggers are rounded to 0.05; --raw also prints the generic\n"
-            "            controller layout (button indices, axes, switches) of controller-kind devices\n"
+            "            GameInput controller layout (button indices, axes, switches)\n"
             "  rumble    for each pad with rumble: low frequency motor for N s, high frequency motor for N s\n"
             "            (default 1 s each), then stop\n",
             stderr);
@@ -109,6 +110,7 @@ void waitForDevices(sshd::GamepadBackend& backend) {
     Clock::time_point changed = start;
     while (Clock::now() - changed < kQuiet && Clock::now() - start < kLimit) {
         sleeper.sleep(10ms);
+        backend.pollDevices();
         if (const std::uint64_t now = backend.deviceGeneration(); now != generation) {
             generation = now;
             changed = Clock::now();
@@ -116,14 +118,12 @@ void waitForDevices(sshd::GamepadBackend& backend) {
     }
 }
 
-// Prints the reason on stderr and returns null when GameInput is unavailable (the callers exit 1).
-std::shared_ptr<sshd::GameInputBackend> openBackend(bool settle) {
+std::shared_ptr<sshd::GameInputBackend> openRawBackend() {
     auto backend = sshd::makeGameInputBackend({.background_input = true});
     if (!backend) {
         std::fprintf(stderr, "sshd_padtool: GameInput unavailable: %s\n", backend.error().c_str());
         return nullptr;
     }
-    if (settle) waitForDevices(**backend);
     return *backend;
 }
 
@@ -150,9 +150,9 @@ int runDevices(std::span<const std::string_view> args) {
         printUsage();
         return 2;
     }
-    const auto backend = openBackend(true);
-    if (!backend) return 1;
-    printLine(std::format("gameinput {}", backend->description()));
+    const auto backend = sshd::makeWindowsGamepadBackend(true);
+    waitForDevices(*backend);
+    printLine(std::format("backend {}", backend->description()));
     const sshd::SteamContext steam = sshd::detectSteamContext();
     printLine(std::format("steam overlay {}", steam.overlay_loaded ? "loaded" : "not loaded"));
     for (const auto& [name, value] : steam.env) printLine(std::format("steam {}={}", name, value));
@@ -166,7 +166,8 @@ int runWatch(std::span<const std::string_view> args) {
     double seconds = 0;
     bool raw = false;
     if (!parseSeconds(args, kDefaultWatchSeconds, true, seconds, raw)) return 2;
-    const auto backend = openBackend(false);
+    const auto raw_backend = raw ? openRawBackend() : nullptr;
+    const std::shared_ptr<sshd::GamepadBackend> backend = raw ? raw_backend : sshd::makeWindowsGamepadBackend(true);
     if (!backend) return 1;
 
     const Clock::time_point start = Clock::now();
@@ -179,6 +180,7 @@ int runWatch(std::span<const std::string_view> args) {
     std::vector<sshd::GamepadDeviceInfo> devices;
 
     while (secondsSince(start) < seconds) {
+        backend->pollDevices();
         if (!generation || backend->deviceGeneration() != *generation) {
             generation = backend->deviceGeneration();
             devices = backend->devices();
@@ -207,8 +209,8 @@ int runWatch(std::span<const std::string_view> args) {
                     }
                 }
             }
-            if (raw && (info.kinds & sshd::kGamepadKindController) != 0) {
-                if (const auto reading = backend->readRaw(info.id)) {
+            if (raw_backend && (info.kinds & sshd::kGamepadKindController) != 0) {
+                if (const auto reading = raw_backend->readRaw(info.id)) {
                     const std::string text = rawText(*reading);
                     std::string& last = last_raw[info.id];
                     if (text != last) {
@@ -227,8 +229,8 @@ int runRumble(std::span<const std::string_view> args) {
     double seconds = 0;
     bool raw = false;
     if (!parseSeconds(args, kDefaultRumbleSeconds, false, seconds, raw)) return 2;
-    const auto backend = openBackend(true);
-    if (!backend) return 1;
+    const auto backend = sshd::makeWindowsGamepadBackend(true);
+    waitForDevices(*backend);
 
     sshd::Sleeper sleeper;
     const auto step = [&](const sshd::GamepadDeviceInfo& info, const char* what, const sshd::GamepadRumble& rumble) {

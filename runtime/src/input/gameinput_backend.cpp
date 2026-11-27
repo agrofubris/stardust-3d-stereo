@@ -248,6 +248,8 @@ private:
                       (raw->supportedRumbleMotors & GameInputRumbleHighFrequency) != 0;
         if (raw->pnpPath != nullptr) info.pnp_path = raw->pnpPath;
         if (raw->displayName != nullptr) info.display_name = raw->displayName;
+        info.xinput_compatible = raw->deviceFamily == GameInputFamilyXboxOne ||
+                                 raw->deviceFamily == GameInputFamilyXbox360;
 
         {
             std::lock_guard<std::mutex> lock(mutex_);

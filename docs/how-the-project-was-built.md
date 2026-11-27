@@ -110,7 +110,7 @@ with a repository copy.
 | Tool/component | Purpose and recorded version/source |
 | --- | --- |
 | Windows x64 | Supported host for the command-line release builder. |
-| Visual Studio 2026 C++ tools and Windows SDK | MSVC/Windows SDK headers, libraries and CRT environment. The PowerShell build script enters the Visual Studio developer shell using `vswhere` when needed. |
+| Visual Studio 2022 or later with the C++ tools and Windows SDK | MSVC and Windows SDK headers, libraries and CRT environment. The PowerShell build script enters the Visual Studio developer shell using `vswhere` when needed. |
 | LunarG Vulkan SDK | Supplies `shaderc.hpp` and `shaderc_combined.lib`; it is installed by the user and is not included in the project archive. |
 | PowerShell 7 | Build/fetch scripts, Windows development-shell setup, artwork resizing, and shortcut creation. |
 | Git | Repository and submodule checkout. |

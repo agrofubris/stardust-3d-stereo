@@ -1,16 +1,15 @@
 # Input
 
-The runtime includes keyboard, pad-script, Windows GameInput, and macOS GameController backends.
+The runtime includes keyboard, pad-script, Windows GameInput, XInput and DirectInput, and macOS GameController backends.
 This page documents those host-side components and diagnostic tools. The exact NPEA00014 input
 imports, mapping, hot-plug behavior, and controller compatibility have not been revalidated from
 this clean copy; do not treat generic backend support as a game-specific guarantee.
 
 ## Gamepads
 
-A run with the window reads every connected gamepad together with the keyboard. All pads and the
-keyboard drive port 0 at the same time; ports 1 to 6 stay empty, because the runtime provides one pad.
-Runs with `--no-window` never load GameInput (Windows) or GameController.framework (macOS), so
-unattended runs and the tests do not depend on a pad or on the GameInput runtime.
+A windowed run uses the first selected gamepad on port 0, alongside the keyboard when enabled.
+Another connected pad can be selected after that pad disconnects. Runs with `--no-window` use no
+host gamepad backend.
 
 ### Supported pads
 
@@ -23,12 +22,15 @@ unattended runs and the tests do not depend on a pad or on the GameInput runtime
   read as A, B, X and Y; Share and Options as View and Menu; L1/R1, L2/R2, L3/R3, the d-pad and both
   sticks as on the Xbox pad (full range on every axis). The PS button and the touch pad have no
   gamepad button and are not read. The runtime selects the pad; its use in this game's menus has not been checked. No vibration: GameInput reports no rumble for it.
-- **DualShock 4, first model (`054c:05c4`): not supported.** It was seen once over Bluetooth as a
-  generic controller without the gamepad kind, so the game logs it as `not a gamepad` and ignores it.
+- A first-model DualShock 4 (`054c:05c4`) was seen over Bluetooth as a generic GameInput controller.
+  Its behavior with the DirectInput fallback has not been checked.
 - While Steam runs with its PlayStation controller support on, Steam takes the DualShock 4 and no
   input from it reaches the game or `sshd_padtool`. Quit Steam or turn that setting off.
-- Other pads are used only if GameInput reports them with the gamepad kind. A device without it is
-  logged as `not a gamepad` and ignored.
+- **Logitech Dual Action (`046d:c216`):** DirectInput supplies both sticks, the D-pad, and the numbered
+  buttons. The lower shoulders are digital L2/R2. DirectInput force feedback is unavailable.
+- Windows prefers existing GameInput mappings. It uses XInput for Xbox-style controllers when that
+  group is unavailable through GameInput, and DirectInput for legacy pads without a GameInput
+  gamepad mapping. Other DirectInput layouts may place controls differently from the Logitech pad.
 
 ### Mapping
 
@@ -43,6 +45,9 @@ The mapping is positional and fixed; there is no remapping or configuration file
 | D-pad | D-pad |
 | Left stick click / right stick click | L3 / R3 |
 
+On the Logitech Dual Action, buttons 1–4 are Square, Cross, Circle and Triangle.
+Buttons 5–8 are L1, R1, L2 and R2. Buttons 9–12 are Select, Start, L3 and R3.
+
 The guide button and the paddles are not used. Motion sensors, the touchpad and the light bar of other pads are not supported either; the
 sensor words of the PS3 pad stay at rest.
 
@@ -55,8 +60,6 @@ sensor words of the PS3 pad stay at rest.
   released and its pressure is 0; above it the game receives the analog value as the pressure of
   L2 or R2. All other pressed buttons report full pressure. A trigger that is also held on the
   keyboard reports full pressure.
-- With several pads, buttons are ORed, each stick axis takes the value farthest from the centre
-  (the first pad on a tie) and each trigger takes the larger value.
 - An idle pad reports exactly the neutral state, so it causes no input.
 
 ### Vibration
@@ -69,8 +72,7 @@ about once per frame; which motor values it sends, and whether a pad then vibrat
 
 ### Focus
 
-GameInput delivers readings to the foreground window only, and the runtime additionally checks that
-its own process owns the foreground window. While another window has the focus, the pad's buttons are
+The game uses controller input while its window has the focus. While another window has the focus, the pad's buttons are
 released at once, the sticks and triggers go back to neutral and vibration stops; the keyboard's
 buttons are released separately when the window loses focus. Input resumes when the window is in
 front again.
@@ -79,25 +81,16 @@ One case needs care: a d-pad direction that is held while switching away must be
 pressed again after returning. GameInput's foreground-only reading stays neutral until the state
 changes.
 
-### The GameInput runtime and the `gameinput unavailable` warning
+### The optional GameInput runtime
 
-Gamepads are read with Microsoft's GameInput (API version 3). The build links only the package's
-static loader, so `sshd_game` starts on a machine without a GameInput runtime and the keyboard keeps
-working. The runtime itself must be installed once, from `GameInputRedist.msi` in the fetched
-package (the step is in the [README](../README.md#building)).
-
-If no usable runtime is found, the game logs one warning and runs without gamepads:
+XInput and DirectInput use the APIs included in Windows. To enable GameInput v3 mappings, install
+`GameInputRedist.msi` from the fetched GameInput package. The build links the package's static
+loader, which checks for the runtime when the gamepad backend starts. If the runtime is unavailable,
+the game logs the reason and continues with native Windows input:
 
 ```
-sshd: pad: gameinput unavailable: <reason>; gamepads disabled
+sshd: pad: GameInput unavailable (<reason>); using native Windows input
 ```
-
-`<reason>` names the failing step and its error code and, for a missing runtime or one without
-API version 3, says to install `GameInputRedist.msi`. Installing the MSI is the fix. A copy of the
-redistributable DLL next to `sshd_game.exe` is not used: it takes precedence over the installed
-runtime and hides Xbox pads.
-
-With `--pad gamepad` (no keyboard) and no runtime, port 0 stays disconnected.
 
 This game is single-player: the first selected controller is assigned to player one's port 0.
 Other connected controllers are ignored and logged as `additional controller ignored`; their
@@ -108,7 +101,7 @@ refresh. Keyboard input, when enabled, remains an independent input source for p
 ### Steam
 
 Started from Steam as a non-Steam game, the Steam overlay hooks GameInput inside the process; the
-log shows `sshd: pad: gameinput v3 from gameoverlayrenderer64.dll`. To set it up:
+backend log lists `GameInput v3 from gameoverlayrenderer64.dll`. To set it up:
 
 1. In Steam, add `sshd_game.exe` with Games > Add a Non-Steam Game.
 2. In the shortcut's properties set Target to `<repository>\build\release\bin\sshd_game.exe` and Start
@@ -180,9 +173,9 @@ skipped its device part because no controller was connected, so no gamepad has b
   of zero stops it. An engine that the system stops or resets is created again at the next request.
   A step that fails is logged once per motor as `sshd: pad: haptics: <step> failed: <reason>`, and the
   game goes on. Trigger motors are not used.
-- **Log.** The start line is `sshd: pad: gameinput GameController.framework`: the prefix is shared
-  with Windows and the rest is the backend's description. If the framework is missing, the warning
-  `sshd: pad: gameinput unavailable: GameController.framework is not available; gamepads disabled`
+- **Log.** The start line is `sshd: pad: backend GameController.framework`.
+  If the backend cannot start, the game logs
+  `sshd: pad: backend unavailable: GameController.framework is not available; gamepads disabled`.
   appears and the keyboard keeps working.
 - **No `sshd_padtool`.** The tool is Windows only; `--pad-probe` reports devices and readings on macOS.
   `input_gamecontroller` tests the backend with a real controller (see [Tests](tests.md)).
@@ -243,7 +236,8 @@ plays the game, so it takes the pad for as long as it is open.
 | Part | File | Library | Role |
 | --- | --- | --- | --- |
 | Backend interface | `runtime/src/input/gamepad_backend.h` | `sshd_runtime_core` | `GamepadReading` (buttons, sticks -1 to 1 with +y up, triggers 0 to 1), `GamepadDeviceInfo`, `SteamContext`, and `GamepadBackend` (the device list with a generation counter, `read`, `setRumble`); no Windows or GameInput types |
-| GameInput backend (Windows) | `runtime/src/input/gameinput_backend.*` | `sshd_input_gameinput` | The only code that includes `GameInput.h` and `<windows.h>` for gamepads: loading, the device table, readings, rumble, the focus policy, `detectSteamContext` and `processOwnsForegroundWindow`; also `readRaw`, the generic controller layout used by `sshd_padtool watch --raw` |
+| GameInput backend (Windows) | `runtime/src/input/gameinput_backend.*` | `sshd_input_gameinput` | The only code that includes `GameInput.h` for gamepads: loading, the device table, readings, rumble, the focus policy, `detectSteamContext` and `processOwnsForegroundWindow`; also `readRaw`, the generic controller layout used by `sshd_padtool watch --raw` |
+| Windows gamepad dispatcher | `runtime/src/input/windows_gamepad_backend.*` | `sshd_input_gameinput` | Combines GameInput with XInput and DirectInput and polls for device changes |
 | GameController backend (macOS) | `runtime/src/input/gamecontroller_backend.*` | `sshd_input_gamecontroller` | The only code that includes the GameController, Core Haptics and AppKit headers: the device table from the connect and disconnect notifications, readings copied from the controllers' handlers, rumble through Core Haptics, `detectSteamContext` (environment variables only) and `processOwnsForegroundWindow` |
 | Key codes | `runtime/src/input/mac_key_codes.*` | `sshd_runtime_core` | Plain tables: macOS virtual key code to PC/AT scan code, and the modifier bit of each modifier key; built and tested on every system |
 | Mapping | `runtime/src/input/gamepad_map.*` | `sshd_runtime_core` | Button table, dead zone, trigger threshold, merging of several pads, motor conversion |
@@ -270,7 +264,7 @@ missing or does not match the pin. The build uses the package's `GameInput.h` an
   `LoadLibrary` at the first call, so no executable has a GameInput DLL in its import table. The
   SDK's own `gameinput.lib` is an import library for the in-box runtime and is never linked.
 - **Runtime.** Nothing from the package is copied into the build output; the installed runtime is
-  used (see [above](#the-gameinput-runtime-and-the-gameinput-unavailable-warning)).
+  used (see [above](#the-optional-gameinput-runtime)).
 
 ### Threads and the guest lock
 
@@ -286,7 +280,7 @@ with the lock held again, never from the RSX thread.
 The gamepad thread (`startGamepadHub`) is a detached host thread that owns its `shared_ptr`s;
 nothing joins it, because the process ends with `std::_Exit`. It:
 
-1. creates the gamepad backend (GameInput or GameController), which can take about a second and so stays off the boot path;
+1. creates the Windows backend or GameController, which can take about a second and so stays off the boot path;
 2. logs the start lines (below);
 3. runs the hub every 4 ms (`kGamepadPollInterval`), and, with `--pad-probe`, the probe every 50 ms
    (`kGamepadProbeInterval`), always from the same thread, because the backend allows one calling
@@ -339,9 +333,9 @@ All gamepad lines start with `sshd: pad:`. The start line of the pad itself is
 
 | Line | Level | Source |
 | --- | --- | --- |
-| `sshd: pad: gameinput GameController.framework` | info | macOS: after the backend is created. The `gameinput` prefix is shared with the Windows line below |
-| `sshd: pad: gameinput v3 from <module>` | info | after the backend is created; the module is the file name that provides GameInput (`gameoverlayrenderer64.dll` under Steam's hook) |
-| `sshd: pad: gameinput unavailable: <reason>; gamepads disabled` | warn | the backend could not be created; no hub and no probe |
+| `sshd: pad: backend GameController.framework` | info | macOS backend |
+| `sshd: pad: backend <APIs>` | info | Windows backend, including the module that provides GameInput when available |
+| `sshd: pad: backend unavailable: <reason>; gamepads disabled` | warn | the platform backend could not be created |
 | `sshd: pad: steam overlay loaded\|not loaded[; <NAME>=<value> ...]` | info | right after the backend is created; lists the Steam variables that are set (`SteamGameId`, `SteamOverlayGameId`, `SteamAppId`, `EnableConfiguratorSupport`, `SteamVirtualGamepadInfo`, `SDL_GAMECONTROLLER_IGNORE_DEVICES`, `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`); `SteamVirtualGamepadInfo` prints as `set` |
 | `sshd: pad: device + <vid:pid> <kinds> rumble yes\|no "<name>"` | info | (GameInput backend only) a device arrived; `<kinds>` is `gamepad`, `controller` or `gamepad+controller` |
 | `sshd: pad: device <id> path <pnp path>` | debug | (GameInput backend only) the device's path, with the arrival |
@@ -373,16 +367,13 @@ window is in the background. Add `--log-level debug --log FILE` to keep the devi
 
 ## `sshd_padtool`
 
-`sshd_padtool` exists on Windows only. `build/release/bin/sshd_padtool.exe` uses the same backend without the game. It asks GameInput for
-background input, because its console window belongs to another process. That works for the Xbox pad
-but not for the DualShock 4, whose input arrives only while the console window is in the foreground. Output goes to stdout. Exit
-codes: 0 on success, 1 when GameInput is unavailable (the message names the reason, on stderr), 2 on
-a usage error.
+`sshd_padtool` uses the Windows backend without opening the game and asks for background input.
+Exit codes are 0 on success, 1 when raw GameInput is requested and unavailable, and 2 on a usage error.
 
 | Subcommand | Output |
 | --- | --- |
-| `devices` | `gameinput v3 from <module>`, `steam overlay loaded\|not loaded`, one `steam <NAME>=<value>` per set variable, one line per device, `<id> <vid:pid> <kinds> rumble yes\|no "<name>" <pnp path>`, and `<n> devices`. It waits until the device list has been quiet for 250 ms (at most 2 s) |
-| `watch [--seconds N] [--raw]` | Polls every device every 10 ms for N seconds (default 10) and prints a line per change: `<t> s <id> <vid:pid> buttons <names> lt <f> rt <f> ls (<x>,<y>) rs (<x>,<y>)` with the values rounded to 0.05, and `<t> s device + ...` or `device - ...` when a device arrives or leaves. `--raw` also prints the generic controller layout of controller-kind devices: `raw buttons [<pressed indices>] axes [<index>:<value> ...] switches [<index>:<position> ...]`, where a switch position is 0 for centre, 1 for up and then clockwise to 8 |
+| `devices` | Active Windows APIs, Steam context, and one line per device with its name, VID/PID, rumble support and path where available |
+| `watch [--seconds N] [--raw]` | Polls devices every 10 ms for N seconds and prints changes, including arrivals and removals. `--raw` uses GameInput and also prints its raw buttons, axes and switches |
 | `rumble [--seconds N]` | For each device with rumble: `low frequency motor` for N seconds (default 1), `high frequency motor` for N seconds, then `stopped`; finally `<n> devices with rumble` |
 
 ## Licence

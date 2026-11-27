@@ -147,13 +147,13 @@ void startGamepadHub(GamepadBackendFactory make_backend, std::shared_ptr<Keyboar
     std::thread([make_backend = std::move(make_backend), state = std::move(state), options = std::move(options)] {
         auto backend = make_backend();
         if (!backend || !*backend) {
-            logWarn("sshd: pad: gameinput unavailable: {}; gamepads disabled",
+            logWarn("sshd: pad: backend unavailable: {}; gamepads disabled",
                     backend ? std::string("no backend") : backend.error());
             return;
         }
         SteamContext steam;
         if (options.detect_steam) steam = options.detect_steam();
-        logInfo("sshd: pad: gameinput {}", (*backend)->description());
+        logInfo("sshd: pad: backend {}", (*backend)->description());
         logInfo("sshd: pad: steam {}", formatSteamContext(steam));
         if (options.probe) logSteamVirtualGamepadInfo(steam);
 
@@ -165,6 +165,7 @@ void startGamepadHub(GamepadBackendFactory make_backend, std::shared_ptr<Keyboar
 
         auto next_probe = KeyboardPadState::Clock::now();
         for (;;) {
+            (*backend)->pollDevices();
             const auto now = KeyboardPadState::Clock::now();
             if (hub) hub->step(now);
             // The probe is slower than the hub: reading every device at 4 ms would only add backend calls.

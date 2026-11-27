@@ -16,7 +16,7 @@ key source is not already present, the CMake configuration downloads the pinned 
 Manual builds can pass `-From` to the FFmpeg and GameInput scripts to use a saved archive, and
 `-Offline` to `tools/build.ps1` to prohibit every download.
 
-The Windows build still needs Visual Studio 2026 with the C++ tools and Windows SDK (the DevShell
+The Windows build needs Visual Studio 2022 or later with the C++ tools and Windows SDK (the DevShell
 supplies the SDK headers, libraries and CRT) and a LunarG Vulkan SDK that provides
 `shaderc_combined.lib` and `shaderc.hpp`. Those are not redistributed here.
 
@@ -29,15 +29,18 @@ variables behind them, and the commands for the test runs. The Windows instructi
 
 | Component | Why | How |
 | --- | --- | --- |
-| Visual Studio 2026, C++ tools, Windows SDK | DevShell environment: SDK headers, import libraries and CRT | Install the Visual Studio Installer workload "Desktop development with C++" |
+| Visual Studio 2022 or later, C++ tools, Windows SDK | DevShell environment: SDK headers, import libraries and CRT | Install the Visual Studio Installer workload "Desktop development with C++" |
 | LunarG Vulkan SDK | `shaderc_combined.lib`, `shaderc.hpp`; set `VULKAN_SDK` | <https://vulkan.lunarg.com/sdk/home> |
 | PowerShell 7, Git | Build scripts, submodules | `winget install Microsoft.PowerShell Git.Git` |
 | Python 3.10+ | Conversion and build scripts | <https://www.python.org/downloads/> |
 | LLVM/Clang, CMake, Ninja | Compiler and build system | `pwsh -File tools/fetch-toolchain.ps1` |
 
-`tools/build.ps1` finds Visual Studio through `vswhere.exe` (part of the Visual Studio Installer), so
-the `VSSetup` PowerShell module is not required. It prepends the fetched toolchain from
-`tools/toolchain/bin-paths.json` to `PATH`, which keeps the machine's own tools untouched.
+`tools/build.ps1` and `tools/pgo.ps1` use `vswhere.exe` from the Visual Studio Installer to find
+the newest installation with the x64 C++ tools. They can also use the `VSSetup` PowerShell module
+if it is installed. Use a current servicing release of Visual Studio 2022 for the required C++
+standard library features. The Release runtime and renderer were tested with Visual Studio Build
+Tools 2022 17.14. The regular build prepends the fetched toolchain from
+`tools/toolchain/bin-paths.json` to its process `PATH`.
 
 ## `tools/build.ps1`
 

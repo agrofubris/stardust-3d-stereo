@@ -63,10 +63,13 @@ function(sshd_input_add)
     # of them. The v3 header directory is a SYSTEM include so it is searched before the Windows SDK's
     # older GameInput.h. GameInput.lib is the package's static loader (it resolves the installed
     # runtime with LoadLibrary), so no GameInput DLL appears in an import table.
-    add_library(sshd_input_gameinput STATIC runtime/src/input/gameinput_backend.cpp)
+    add_library(sshd_input_gameinput STATIC
+      runtime/src/input/gameinput_backend.cpp
+      runtime/src/input/windows_gamepad_backend.cpp)
     target_compile_options(sshd_input_gameinput PRIVATE ${SSHD_ARCH_FLAGS} -Wall -Wextra)
     target_include_directories(sshd_input_gameinput SYSTEM PRIVATE "${SSHD_GAMEINPUT_INCLUDE_DIR}")
-    target_link_libraries(sshd_input_gameinput PUBLIC sshd_runtime_core PRIVATE "${SSHD_GAMEINPUT_LIB}")
+    target_link_libraries(sshd_input_gameinput PUBLIC sshd_runtime_core
+      PRIVATE "${SSHD_GAMEINPUT_LIB}" xinput dinput8 dxguid user32)
   endif()
 
   if(APPLE)
