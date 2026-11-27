@@ -51,10 +51,10 @@ pwsh -NoProfile -File tools/build.ps1 [-Preset debug|release|setup-release|profi
      [-EbootBin <path>] [-Pup <path>] [-Rpcs3CryptoDir <dir>]
 ```
 
-The script enters the Visual Studio developer shell itself unless it is already running in one,
-then configures, builds, and optionally runs CTest. `-Offline` sets `SSHD_OFFLINE_BUILD=ON`;
-missing RPCS3 keys become an error instead of being downloaded, and the optional UI font is not
-fetched.
+The script reuses an active x64 developer shell from Visual Studio 2022 or later. Otherwise it
+initializes an x64 shell before configuring, building, and optionally running CTest.
+`-Offline` sets `SSHD_OFFLINE_BUILD=ON`. Missing RPCS3 keys cause a configuration error.
+The offline build skips the optional UI font download.
 
 | Parameter | Meaning |
 | --- | --- |

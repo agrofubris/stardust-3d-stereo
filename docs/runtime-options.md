@@ -123,7 +123,7 @@ game goes on without rendering. On macOS the Vulkan driver (MoltenVK or KosmicKr
 | --- | --- |
 | `--seconds N` | Watchdog: stop after `N` seconds. 0 (the default) disables it. |
 | `--log FILE` | Also write every log line to `FILE`, which is truncated. |
-| `--log-level trace\|debug\|info\|warn\|error` | Lowest level that is logged (default `info`). `debug` adds diagnostics such as the 10 s window statistics; `trace` is the most verbose. Debug and trace lines carry a `debug: ` / `trace: ` tag. |
+| `--log-level trace\|debug\|info\|warn\|error` | Lowest level that is logged (default `info`). `debug` adds diagnostics such as the 10 s window statistics. `trace` includes per-flip stereo render target diagnostics. Debug and trace lines carry a `debug: ` / `trace: ` tag. |
 | `--quiet-hle` | Do not log the first calls of default-handled imports. The counts in the census are unaffected. |
 | `--strict` | Treat a jump to an address that is not a recovered function as a fatal error (see [Dispatch](runtime.md#dispatch)). |
 | `--load-only` | Load and verify the executable and libsre, print the load summary and exit with 0 without running any guest code. |

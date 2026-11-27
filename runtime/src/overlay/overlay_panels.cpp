@@ -229,7 +229,8 @@ void drawStereo3d(OverlayState& state, const OverlaySources& sources) {
     if (state.stereo_source_active) {
         ImGui::TextDisabled("Game outputting 720p 3D frame-packed");
     } else if (shown && *shown != StereoMode::Off) {
-        ImGui::TextDisabled("Enable 3D in the game's Options -> Display menu");
+        ImGui::TextDisabled("Game outputting 2D");
+        ImGui::TextDisabled("At the title, press Start and choose Play in 3D");
     }
 }
 

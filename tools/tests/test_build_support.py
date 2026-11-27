@@ -1,5 +1,6 @@
-import hashlib
 import binascii
+import hashlib
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -26,6 +27,36 @@ def png_image(width: int, height: int) -> bytes:
 
 
 class BuildSupportTests(unittest.TestCase):
+    def test_deliverable_opens_launcher_and_keeps_display_settings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            delivery = root / "ProjectStardust"
+            game = delivery / "NPEA00014"
+            (game / "USRDIR").mkdir(parents=True)
+            (game / "USRDIR" / "EBOOT.ELF").write_bytes(b"game input")
+            (delivery / "config.json").write_text(
+                '{"stereo_3d": "interlaced-reversed", "fullscreen": true}', encoding="utf-8"
+            )
+            build_bin = root / "build" / build_support.SETUP_PRESET / "bin"
+            build_bin.mkdir(parents=True)
+            (build_bin / "ssHD.exe").write_bytes(b"game")
+            (build_bin / "sshd_launcher.exe").write_bytes(b"launcher")
+            inputs = root / "generated" / "inputs"
+            inputs.mkdir(parents=True)
+            (inputs / "libsre.reloc.elf").write_bytes(b"firmware input")
+
+            with patch.multiple(build_support, ROOT=root, DELIVERY=delivery, GAME_OUTPUT=game):
+                self.assertEqual(build_support.assemble_deliverable(), delivery)
+
+            self.assertEqual((delivery / build_support.LAUNCHER_EXE).read_bytes(), b"launcher")
+            self.assertEqual((delivery / build_support.GAME_EXE).read_bytes(), b"game")
+            play = (delivery / "Play.cmd").read_text(encoding="utf-8")
+            self.assertIn(f'start "" "{build_support.LAUNCHER_EXE}"', play)
+            config = json.loads((delivery / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(config["stereo_3d"], "interlaced-reversed")
+            self.assertTrue(config["fullscreen"])
+            self.assertEqual(config["game_dir"], "NPEA00014")
+
     def test_validates_eboot_against_configured_pin(self):
         with tempfile.TemporaryDirectory() as temporary:
             eboot = Path(temporary) / "EBOOT.ELF"

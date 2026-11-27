@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a Windows launcher for stereo output, window size, internal resolution, and fullscreen.
+- Verify interlaced eye order and a complete Windows playthrough with the maintainer's setup.
+
 - Clarify that the supported game executable is Super Stardust HD NPEA00014 update 6.00, separate
   from the required PS3 firmware 4.93, and document the pinned EBOOT hash.
 

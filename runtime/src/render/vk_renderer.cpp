@@ -371,8 +371,7 @@ RsxRenderer::RsxRenderer(VkContext& context, RenderOptions options) : context_(c
     textures_ = std::make_unique<TextureCache>(context_, image_pool_);
     setAnisotropy(options_.anisotropy);
     if (anisotropy_ > 1) logInfo("sshd: render: anisotropic filtering {}x", anisotropy_);
-    stereo_mode_ = options_.stereo_mode;
-    if (stereo_mode_ != StereoMode::Off) logInfo("sshd: render: stereo 3D mode {}", stereoModeName(stereo_mode_));
+    setStereoMode(options_.stereo_mode);
     const VkDevice device = context_.device();
     if (options_.gpu_timing) {
         std::uint32_t family_count = 0;
@@ -692,6 +691,11 @@ bool RsxRenderer::beginFrame() {
     }
     recording_ = true;
     frame_index_ = static_cast<std::uint32_t>(stats_.flips) + 1;
+    if (logEnabled(LogLevel::Trace)) {
+        stereo_trace_frame_.emplace();
+    } else {
+        stereo_trace_frame_.reset();
+    }
     if (frame_gen_) frame_gen_->beginFrame(frame_index_);
     return true;
 }
@@ -912,7 +916,11 @@ bool RsxRenderer::setAnisotropy(std::uint32_t level) {
     return true;
 }
 
-void RsxRenderer::setStereoMode(StereoMode mode) { stereo_mode_ = mode; }
+void RsxRenderer::setStereoMode(StereoMode mode) {
+    if (stereo_mode_ == mode) return;
+    stereo_mode_ = mode;
+    logInfo("sshd: render: stereo 3D mode {}", stereoModeName(mode));
+}
 
 bool RsxRenderer::ensureStereoSampler() {
     if (stereo_sampler_ != VK_NULL_HANDLE) return true;
@@ -1743,6 +1751,17 @@ std::shared_ptr<RsxRenderer::RenderTarget> RsxRenderer::acquire(TargetMap& map, 
             existing->format == format) {
             touch(existing);
             return existing;
+        }
+        if (stereo_trace_frame_ &&
+            (existing->layout_width == kPs3StereoFrameWidth || layoutWidth(surface) == kPs3StereoFrameWidth)) {
+            stereo_trace_frame_->replaced++;
+            if (stereo_trace_details_left_ != 0) {
+                stereo_trace_details_left_--;
+                logTrace("stereo-debug: frame {} {} replace offset 0x{:x}: {}x{} fmt {} -> {}x{} fmt {}", frame_index_,
+                         depth ? "depth" : "color", surface.offset, existing->layout_width, existing->layout_height,
+                         static_cast<int>(existing->format), layoutWidth(surface), layoutHeight(surface),
+                         static_cast<int>(format));
+            }
         }
         previous = existing;
         map.erase(it);
@@ -2731,6 +2750,9 @@ void RsxRenderer::recordDraw(const RsxDraw& draw) {
     if (raster.blend && !blendSupported(color->format)) {
         rsxNoteUnimplemented("blend", "blending into a format the device cannot blend");
     } else if (raster.blend) {
+        if (stereo_trace_frame_ && isStereoFramePacked(color->layout_width, color->layout_height)) {
+            stereo_trace_frame_->blends++;
+        }
         key.blend = true;
         key.src_color = blendFactor(raster.blend_sfactor_rgb);
         key.dst_color = blendFactor(raster.blend_dfactor_rgb);
@@ -3208,6 +3230,21 @@ void RsxRenderer::recordClear(const RsxClear& clear) {
     // clears it with vkCmdClearAttachments.
     const bool full_area = clear_rect.x == 0 && clear_rect.y == 0 && clear_rect.width == area_width &&
                            clear_rect.height == area_height;
+    if (stereo_trace_frame_ && color && isStereoFramePacked(color->layout_width, color->layout_height)) {
+        stereo_trace_frame_->clears++;
+        if (!full_area) {
+            stereo_trace_frame_->partial_clears++;
+            if (stereo_trace_details_left_ != 0) {
+                stereo_trace_details_left_--;
+                logTrace(
+                        "stereo-debug: frame {} partial clear offset 0x{:x} mask 0x{:x} argb 0x{:08x} scissor {},{} {}x{} "
+                        "-> rect {},{} {}x{} of {}x{}",
+                        frame_index_, clear.surfaces.color.offset, clear.mask, clear.color_argb, clear.scissor[0],
+                        clear.scissor[1], clear.scissor[2], clear.scissor[3], clear_rect.x, clear_rect.y,
+                        clear_rect.width, clear_rect.height, area_width, area_height);
+            }
+        }
+    }
 
     VkRenderingAttachmentInfo color_attachment{};
     VkRenderingAttachmentInfo depth_attachment{};
@@ -3483,7 +3520,18 @@ void RsxRenderer::recordFlip(const RsxFlip& flip) {
     const auto it = color_targets_.find(TargetKey{0, flip.offset});
     // Only an A8R8G8B8 target can be shown; any other format reads back as black.
     display_black_ = it == color_targets_.end() || it->second->format != VK_FORMAT_B8G8R8A8_UNORM;
-    stereo_source_active_ = !display_black_ && isStereoFramePacked(it->second->layout_width, it->second->layout_height);
+    const bool stereo_source =
+            !display_black_ && isStereoFramePacked(it->second->layout_width, it->second->layout_height);
+    if (stereo_source_active_ != stereo_source) {
+        stereo_source_active_ = stereo_source;
+        if (stereo_source) logInfo("sshd: render: received a 720p 3D frame-packed buffer");
+    }
+    if (stereo_trace_frame_) {
+        const StereoTraceFrame& trace = *stereo_trace_frame_;
+        logTrace("stereo-debug: frame {} flip offset 0x{:x} stereo {} blends {} clears {} partial {} replaced {}",
+                 frame_index_, flip.offset, stereo_source ? 1 : 0, trace.blends, trace.clears, trace.partial_clears,
+                 trace.replaced);
+    }
     if (display_black_) {
         rsxNoteUnimplemented("state", "flip of non-render-target");
         display_width_ = flip.width * resolution_scale_;
@@ -3712,7 +3760,7 @@ void RsxRenderer::recordPresentBlit(RenderTarget* source) {
 
             const StereoPassConstants constants{
                     .mode = stereoShaderMode(stereo_mode_),
-                    .row_offset = 0,
+                    .row_offset = presenter_->windowStatus().client_row_parity,
                     .eye_height_v = static_cast<float>(kPs3StereoEyeHeight) / static_cast<float>(kPs3StereoFrameHeight),
                     .right_offset_v = static_cast<float>(kPs3StereoEyeHeight + kPs3StereoGapHeight) /
                                       static_cast<float>(kPs3StereoFrameHeight),

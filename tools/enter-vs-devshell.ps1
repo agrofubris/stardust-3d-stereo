@@ -1,7 +1,7 @@
 #Requires -Version 7
 
-# Reuse the caller's SDK and MSVC environment when it is already initialized.
-if ($env:VSCMD_VER) {
+# The CMake presets target x64 and link against the developer shell's SDK and CRT libraries.
+if ($env:VSCMD_ARG_TGT_ARCH -eq 'x64' -and $env:VSCMD_VER -match '^(\d+)\.' -and [int]$Matches[1] -ge 17) {
     return
 }
 

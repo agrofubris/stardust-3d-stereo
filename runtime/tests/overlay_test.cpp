@@ -1172,6 +1172,7 @@ void testOverlayStack() {
     low.anisotropy = 4;
     low.aa_mode = sshd::AaMode::Msaa;
     low.window_size = sshd::WindowSizePreset::Size720p;
+    low.stereo_mode = sshd::StereoMode::InterlacedReversed;
     sshd::PresentOverlayRequests high;
     high.dump_display = true;
     high.resolution_scale = 3;
@@ -1195,12 +1196,19 @@ void testOverlayStack() {
     CHECK(merged.window_size == sshd::WindowSizePreset::Size720p);
     CHECK(merged.frame_gen == sshd::FrameGenTarget::Fps120);
     CHECK(merged.object_motion == false);
+    CHECK(merged.stereo_mode == sshd::StereoMode::InterlacedReversed);
 
     // wantsDraw is true when any child wants; record runs only the children that do.
     CHECK(stack.wantsDraw());
     log.clear();
     stack.record(VK_NULL_HANDLE, {});
     CHECK((log == std::vector<std::string>{"record2"}));
+
+    sshd::PresentOverlayRequests turn_off;
+    turn_off.stereo_mode = sshd::StereoMode::Off;
+    FakeOverlay fourth(4, log, false, turn_off);
+    stack.add(&fourth);
+    CHECK(stack.onFlip({}).stereo_mode == sshd::StereoMode::Off);
 
     std::vector<std::string> log_all;
     FakeOverlay a(1, log_all, true);

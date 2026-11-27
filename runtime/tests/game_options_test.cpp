@@ -503,13 +503,13 @@ void testOptionTable() {
     for (std::size_t i = 0; i < specs.size(); ++i) {
         for (std::size_t j = i + 1; j < specs.size(); ++j) CHECK(specs[i].name != specs[j].name);
     }
-    // Only the settings a player changes in the window are persisted.
+    // Only player settings are persisted.
     std::vector<std::string_view> persisted;
     for (const OptionSpec& spec : specs) {
         if (spec.persisted) persisted.push_back(spec.name);
     }
     CHECK((persisted == std::vector<std::string_view>{"log-level", "frame-limit", "resolution-scale", "aa-mode",
-                                                      "object-motion", "anisotropic-filter", "window-size",
+                                                      "object-motion", "anisotropic-filter", "stereo-3d", "window-size",
                                                       "fullscreen"}));
     for (const OptionSpec& spec : specs) {
         if (spec.name == "vk-driver") CHECK(spec.kind == OptionKind::String && !spec.persisted);
@@ -527,6 +527,7 @@ void testOptionTable() {
         if (spec.name == "anisotropic-filter") {
             CHECK(spec.kind == OptionKind::String && spec.needs == OptionNeeds::Renderer);
         }
+        if (spec.name == "stereo-3d") CHECK(spec.kind == OptionKind::String && spec.needs == OptionNeeds::Renderer);
         if (spec.name == "window-size") CHECK(spec.kind == OptionKind::String && spec.needs == OptionNeeds::Window);
         if (spec.name == "fullscreen") CHECK(spec.kind == OptionKind::Switch && spec.needs == OptionNeeds::Window);
         if (spec.name == "rsx-capture") CHECK(spec.kind == OptionKind::FrameList);
@@ -539,10 +540,11 @@ void testOptionTable() {
     }
     // Options a file value can not use without a renderer or a window are left out of such runs.
     for (const OptionSpec& spec : specs) {
-        const bool renderer =
-                spec.name == "dump-frames" || spec.name == "dump-frames-every" || spec.name == "shader-cache" ||
-                spec.name == "vk-validation" || spec.name == "resolution-scale" || spec.name == "aa-mode" ||
-                spec.name == "object-motion" || spec.name == "anisotropic-filter" || spec.name == "vk-driver";
+        const bool renderer = spec.name == "dump-frames" || spec.name == "dump-frames-every" ||
+                              spec.name == "shader-cache" || spec.name == "vk-validation" ||
+                              spec.name == "resolution-scale" || spec.name == "aa-mode" ||
+                              spec.name == "object-motion" || spec.name == "anisotropic-filter" ||
+                              spec.name == "stereo-3d" || spec.name == "vk-driver";
         const bool window = spec.name == "pad-probe" || spec.name == "window-size" || spec.name == "fullscreen";
         const OptionNeeds expected = renderer ? OptionNeeds::Renderer
                                      : window ? OptionNeeds::Window
@@ -731,7 +733,7 @@ void testErrorMessages() {
     CHECK(rejectedLine({"--hdd-dir", "h"}, "error: --game-dir or --vfs-config is required\n"));
     CHECK(rejectedLine({"--game-dir", "g", "--render", "none", "--aa-mode", "msaa"},
                        "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-                       "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n"));
+                       "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n"));
     // The frame list reports its format after the missing value, as it always has.
     CHECK(rejectedLine({"--game-dir", "g", "--rsx-capture"},
                        "error: --rsx-capture needs a value\n"
@@ -777,7 +779,7 @@ void testCheckOrder() {
     // The first combined check in the fixed order wins.
     CHECK(rejectedLine({"--game-dir", "g", "--render", "none", "--aa-mode", "msaa", "--pad", "keyboard"},
                        "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-                       "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n"));
+                       "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n"));
     // A bad option value is found before a combined check.
     CHECK(rejectedLine({"--game-dir", "g", "--render", "none", "--aa-mode", "bogus"},
                        "error: --aa-mode needs supersample|msaa|dlaa\n"));
@@ -1030,7 +1032,7 @@ void testConfigFileErrors() {
     writeFile(file, R"({"game_dir": "g"})");
     CHECK(dirs.error({"--no-window", "--resolution-scale", "2"}).message ==
           "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-          "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n" +
+          "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n" +
                   note);
     // A check on a single option gets no note.
     writeFile(file, R"({"seconds": 1})");
@@ -1109,7 +1111,7 @@ void testVkDriverOption() {
     // A renderer option, even when it only restates the default.
     const char* const need_vulkan =
             "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-            "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n";
+            "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n";
     CHECK(rejectedLine({"--game-dir", "g", "--render", "none", "--vk-driver", "moltenvk"}, need_vulkan));
     CHECK(rejectedLine({"--game-dir", "g", "--render", "none", "--vk-driver", "auto"}, need_vulkan));
     CHECK(rejectedLine({"--game-dir", "g", "--no-window", "--vk-driver", "kosmickrisp"}, need_vulkan));
@@ -1180,7 +1182,7 @@ void testWindowAndFilterOptions() {
     // The filter is a renderer option.
     CHECK(rejectedLine({"--game-dir", "g", "--anisotropic-filter", "16", "--no-window"},
                        "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
-                       "--anisotropic-filter, --vk-driver and --vk-validation need --render vulkan\n"));
+                       "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n"));
     const auto dumping =
             parseLine({"--game-dir", "g", "--no-window", "--dump-frames", "d", "--anisotropic-filter", "4"});
     CHECK(dumping && dumping->anisotropy == 4);
@@ -1223,6 +1225,32 @@ void testWindowAndFilterOptions() {
 void testFrameGenRemoved() {
     CHECK(rejectedLine({"--game-dir", "g", "--frame-gen", "120"}, "error: unknown argument --frame-gen\n"));
     CHECK(rejectedLine({"--game-dir", "g", "--fg-cycle", "5"}, "error: unknown argument --fg-cycle\n"));
+}
+
+void testStereo3dOption() {
+    const auto defaults = parseLine({"--game-dir", "g"});
+    CHECK(defaults && defaults->stereo_mode == sshd::StereoMode::Off);
+    const auto side_by_side = parseLine({"--game-dir", "g", "--stereo-3d", "sbs-half"});
+    CHECK(side_by_side && side_by_side->stereo_mode == sshd::StereoMode::SbsHalf);
+    const auto interlaced = parseLine({"--game-dir", "g", "--stereo-3d", "interlaced-reversed"});
+    CHECK(interlaced && interlaced->stereo_mode == sshd::StereoMode::InterlacedReversed);
+    CHECK(rejectedLine({"--game-dir", "g", "--stereo-3d", "checkerboard"},
+                       "error: --stereo-3d needs off, sbs-half, sbs-full, xview-half, xview-full, tab-half, "
+                       "tab-full, interlaced or interlaced-reversed\n"));
+    CHECK(rejectedLine({"--game-dir", "g", "--stereo-3d", "sbs-half", "--render", "none"},
+                       "error: --dump-frames, --dump-frames-every, --shader-cache, --resolution-scale, --aa-mode, "
+                       "--anisotropic-filter, --stereo-3d, --vk-driver and --vk-validation need --render vulkan\n"));
+
+    ConfigDirs dirs("sshd_game_options_cfg_stereo_");
+    writeFile(dirs.work / "config.json", R"({"game_dir": "g", "stereo_3d": "interlaced-reversed"})");
+    const auto saved = dirs.parse({});
+    CHECK(saved && saved->stereo_mode == sshd::StereoMode::InterlacedReversed);
+    const auto overridden = dirs.parse({"--stereo-3d", "off"});
+    CHECK(overridden && overridden->stereo_mode == sshd::StereoMode::Off);
+    const auto headless = dirs.parse({"--no-window"});
+    CHECK(headless && headless->stereo_mode == sshd::StereoMode::Off);
+    if (headless)
+        CHECK((headless->config_ignored == std::vector<std::string>{"stereo_3d ignored: the run has no renderer"}));
 }
 
 void testObjectMotionOption() {
@@ -1545,6 +1573,7 @@ int main() {
     testConfigFileDroppedKeys();
     testWindowAndFilterOptions();
     testVkDriverOption();
+    testStereo3dOption();
     testFrameGenRemoved();
     testObjectMotionOption();
     testConfigApply();

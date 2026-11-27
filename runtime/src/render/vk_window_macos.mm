@@ -42,6 +42,7 @@ struct WindowEvents {
     // The user asked to close the window. Returns true when the client took over (the window stays open).
     virtual bool requestClose() = 0;
     virtual void onFocus(bool gained) = 0;
+    virtual void onMoved() = 0;
     // The frame, the backing scale, the screen or the minimized state changed.
     virtual void onLayoutChanged() = 0;
     // The window entered or left fullscreen.
@@ -146,6 +147,9 @@ struct WindowEvents {
 }
 - (void)windowDidChangeScreen:(NSNotification*)notification {
     if (self.events != nullptr) self.events->onLayoutChanged();
+}
+- (void)windowDidMove:(NSNotification*)notification {
+    if (self.events != nullptr) self.events->onMoved();
 }
 - (void)windowDidEnterFullScreen:(NSNotification*)notification {
     if (self.events != nullptr) self.events->onFullscreenChanged(true);
@@ -273,6 +277,7 @@ public:
                             available_height_.load(std::memory_order_relaxed)};
         status.fullscreen = fullscreen_.load(std::memory_order_relaxed);
         status.refresh_hz = refresh_hz_.load(std::memory_order_relaxed);
+        status.client_row_parity = client_row_parity_.load(std::memory_order_relaxed);
         return status;
     }
     // Asynchronous: the caller may be the renderer thread, which must not wait for the main thread. The block
@@ -437,6 +442,7 @@ private:
     void refreshScreen() {
         NSScreen* screen = window_.screen;
         if (screen == nil) return;
+        updateClientRowParity(screen);
         // Fullscreen has no title bar and no Dock, so the windowed room is kept from before.
         if (!fullscreen_.load()) {
             const ClientSize available = availablePixels(screen);
@@ -445,6 +451,15 @@ private:
         }
         // 0 for a screen that does not report a rate (ProMotion screens report their maximum).
         refresh_hz_.store(static_cast<std::uint32_t>(std::max<NSInteger>(0, screen.maximumFramesPerSecond)));
+    }
+
+    void updateClientRowParity(NSScreen* screen) {
+        if (screen == nil) return;
+        const NSRect client = [window_ convertRectToScreen:[view_ convertRect:view_.bounds toView:nil]];
+        // AppKit's screen coordinates count up from the bottom. The present shader starts at the top.
+        const auto client_top = static_cast<std::int32_t>(
+                std::lround((NSMaxY(screen.frame) - NSMaxY(client)) * screen.backingScaleFactor));
+        client_row_parity_.store(displayRowParity(client_top, 0));
     }
 
     // Publishes the pixel size and keeps the layer's drawable the same size.
@@ -525,6 +540,8 @@ private:
         if (!gained && on_focus_lost_) on_focus_lost_();
     }
 
+    void onMoved() override { updateClientRowParity(window_.screen); }
+
     void onLayoutChanged() override {
         updateSurface();
         if (preset_pending_ && !window_.miniaturized && !fullscreen_.load()) applyPreset();
@@ -562,6 +579,7 @@ private:
     std::atomic<std::uint32_t> available_height_{0};
     std::atomic<bool> fullscreen_{false};
     std::atomic<std::uint32_t> refresh_hz_{0};
+    std::atomic<std::int32_t> client_row_parity_{0};
     const std::shared_ptr<Impl*> alive_ = std::make_shared<Impl*>(this);
     // Main thread only.
     bool preset_pending_ = false;       // a preset was chosen while fullscreen or miniaturized

@@ -16,6 +16,8 @@ TARGET = json.loads((ROOT / "config" / "target.json").read_text(encoding="utf-8"
 SETUP_PRESET = "setup-release"
 DELIVERY = ROOT / "ProjectStardust"
 GAME_OUTPUT = DELIVERY / "NPEA00014"
+GAME_EXE = "SUPER STARDUST HD.exe"
+LAUNCHER_EXE = "Stardust Launcher.exe"
 
 
 def sha256(path: Path) -> str:
@@ -197,6 +199,9 @@ def assemble_deliverable() -> Path:
     source_exe = build_bin / "ssHD.exe"
     if not source_exe.is_file():
         raise ValueError(f"The build did not produce the game executable: {source_exe}")
+    source_launcher = build_bin / "sshd_launcher.exe"
+    if not source_launcher.is_file():
+        raise ValueError(f"The build did not produce the launcher: {source_launcher}")
     game_eboot = GAME_OUTPUT / "USRDIR" / "EBOOT.ELF"
     if not game_eboot.is_file():
         raise ValueError(f"The game data is missing: {game_eboot}")
@@ -223,7 +228,8 @@ def assemble_deliverable() -> Path:
             if old_game_log.is_file():
                 (staging / "Logs").mkdir(exist_ok=True)
                 shutil.copy2(old_game_log, staging / "Logs" / "run.log")
-        shutil.copy2(source_exe, staging / "SUPER STARDUST HD.exe")
+        shutil.copy2(source_exe, staging / GAME_EXE)
+        shutil.copy2(source_launcher, staging / LAUNCHER_EXE)
         removed_frame_gen_dlls = {"sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlssg.dll"}
         for dll in sorted(build_bin.glob("*.dll")):
             if dll.name.casefold() in removed_frame_gen_dlls:
@@ -263,10 +269,11 @@ def assemble_deliverable() -> Path:
         config.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
         (staging / "Play.cmd").write_text(
             "@echo off\r\n"
-            "rem Starts Project Stardust from this folder.\r\n"
+            "rem Opens the Project Stardust launcher from this folder.\r\n"
             'cd /d "%~dp0"\r\n'
-            'start "" "SUPER STARDUST HD.exe"\r\n',
+            f'start "" "{LAUNCHER_EXE}"\r\n',
             encoding="utf-8",
+            newline="",
         )
 
         # Replace the previous deliverable only after the new one is complete. Moving entries rather
@@ -304,24 +311,25 @@ def assemble_deliverable() -> Path:
 
 
 def create_desktop_shortcut(delivery: Path) -> Path:
-    """Create a Windows shortcut to the built game, with its portable folder as working directory."""
+    """Create a Windows shortcut to the launcher, with its portable folder as working directory."""
     if os.name != "nt":
         raise OSError("Desktop shortcuts are supported on Windows only.")
     powershell = shutil.which("powershell.exe") or shutil.which("pwsh.exe")
     if not powershell:
         raise OSError("PowerShell is required to create the desktop shortcut.")
-    target = delivery / "SUPER STARDUST HD.exe"
+    target = delivery / LAUNCHER_EXE
     script = (
         "$shell = New-Object -ComObject WScript.Shell; "
         "$shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SUPER STARDUST HD.lnk'; "
         "$shortcut = $shell.CreateShortcut($shortcutPath); "
         "$shortcut.TargetPath = $env:SSHD_SHORTCUT_TARGET; "
         "$shortcut.WorkingDirectory = $env:SSHD_SHORTCUT_DIRECTORY; "
-        "$shortcut.IconLocation = $env:SSHD_SHORTCUT_TARGET + ',0'; "
+        "$shortcut.IconLocation = $env:SSHD_SHORTCUT_ICON + ',0'; "
         "$shortcut.Save(); [Console]::WriteLine($shortcutPath)"
     )
     environment = os.environ.copy()
     environment["SSHD_SHORTCUT_TARGET"] = str(target.resolve())
+    environment["SSHD_SHORTCUT_ICON"] = str((delivery / GAME_EXE).resolve())
     environment["SSHD_SHORTCUT_DIRECTORY"] = str(delivery.resolve())
     result = subprocess.run(
         [powershell, "-NoProfile", "-NonInteractive", "-Command", script],

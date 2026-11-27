@@ -85,6 +85,7 @@ public:
                             available_height_.load(std::memory_order_relaxed)};
         status.fullscreen = fullscreen_.load(std::memory_order_relaxed);
         status.refresh_hz = refresh_hz_.load(std::memory_order_relaxed);
+        status.client_row_parity = client_row_parity_.load(std::memory_order_relaxed);
         return status;
     }
     // Only PostMessageW: window functions belong to the UI thread.
@@ -100,6 +101,7 @@ private:
     struct FrameMetrics {
         ScreenRect work;       // rcWork of the window's monitor
         ClientSize available;  // client pixels that fit `work` with the windowed frame at the window's DPI
+        std::int32_t monitor_top = 0;
     };
 
     explicit Impl(const PresenterOptions& options)
@@ -145,7 +147,7 @@ private:
             // A window that was never shown reports SW_HIDE; leaving fullscreen must show the window.
             windowed_placement_.showCmd = SW_SHOWNORMAL;
         }
-        refreshAvailable(hwnd_);
+        refreshMonitorMetrics(hwnd_);
         refreshRefreshRate(hwnd_, true);
         RECT client{};
         GetClientRect(hwnd_, &client);
@@ -188,7 +190,7 @@ private:
                 // A minimised window reports a 0x0 client area.
                 self->width_.store(wparam == SIZE_MINIMIZED ? 0 : LOWORD(lparam));
                 self->height_.store(wparam == SIZE_MINIMIZED ? 0 : HIWORD(lparam));
-                self->refreshAvailable(hwnd);
+                self->refreshMonitorMetrics(hwnd);
                 // A preset chosen while minimised applies once the window is back. Fullscreen waits for its own exit
                 // (the WM_SIZE of leaving it arrives while fullscreen_ is still set).
                 if (self->preset_pending_ && wparam != SIZE_MINIMIZED && !self->fullscreen_.load()) self->applyPreset();
@@ -199,7 +201,7 @@ private:
             case WM_DPICHANGED:
             case WM_DISPLAYCHANGE:
             case WM_SETTINGCHANGE:
-                self->refreshAvailable(hwnd);
+                self->refreshMonitorMetrics(hwnd);
                 // A mode change keeps the monitor handle, so only these two messages force the query.
                 if (message != WM_SETTINGCHANGE) {
                     self->refreshRefreshRate(hwnd, message == WM_DISPLAYCHANGE || message == WM_DPICHANGED);
@@ -299,6 +301,7 @@ private:
         AdjustWindowRectExForDpi(&frame, kWindowedStyle, FALSE, 0, dpi);
         const RECT& work = monitor.rcWork;
         metrics.work = {work.left, work.top, work.right, work.bottom};
+        metrics.monitor_top = monitor.rcMonitor.top;
         const auto room = [](LONG work_size, LONG frame_size) {
             return static_cast<std::uint32_t>(std::max<LONG>(0, work_size - frame_size));
         };
@@ -307,13 +310,15 @@ private:
         return true;
     }
 
-    void refreshAvailable(HWND hwnd) {
+    void refreshMonitorMetrics(HWND hwnd) {
         // A minimised window sits at (-32000, -32000), which says nothing about its monitor.
         if (IsIconic(hwnd)) return;
         FrameMetrics metrics;
         if (!queryFrameMetrics(hwnd, metrics)) return;
         available_width_.store(metrics.available.width);
         available_height_.store(metrics.available.height);
+        POINT origin{};
+        if (ClientToScreen(hwnd, &origin)) client_row_parity_.store(displayRowParity(origin.y, metrics.monitor_top));
     }
 
     // Refresh rate of the monitor the window is on, from the monitor's current display mode (not the GPU's
@@ -392,6 +397,7 @@ private:
     std::atomic<std::uint32_t> available_height_{0};
     std::atomic<bool> fullscreen_{false};
     std::atomic<std::uint32_t> refresh_hz_{0};
+    std::atomic<std::int32_t> client_row_parity_{0};
     // UI thread only.
     HMONITOR refresh_monitor_ = nullptr;
     bool preset_pending_ = false;  // a preset was chosen while fullscreen

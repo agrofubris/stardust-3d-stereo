@@ -550,6 +550,15 @@ private:
     StereoMode stereo_mode_ = StereoMode::Off;
     bool stereo_source_active_ = false;
     VkSampler stereo_sampler_ = VK_NULL_HANDLE;
+    // Set at the start of a traced frame, so draws only pay for checking whether this frame is traced.
+    struct StereoTraceFrame {
+        std::uint32_t blends = 0;
+        std::uint32_t clears = 0;
+        std::uint32_t partial_clears = 0;
+        std::uint32_t replaced = 0;
+    };
+    std::optional<StereoTraceFrame> stereo_trace_frame_;
+    std::uint32_t stereo_trace_details_left_ = 6000;
     FrameGenTarget frame_gen_target_ = FrameGenTarget::Off;
     FrameGenTarget frame_gen_noted_ = FrameGenTarget::Off;  // the target noteFrameGenTarget() last logged
     // Null without frame generation support or a presenter. Destroyed first: its thread calls into Streamline.

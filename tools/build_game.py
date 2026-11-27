@@ -138,7 +138,7 @@ def main() -> int:
     if shortcut_path:
         print(f"Start the game from the desktop shortcut:\n{shortcut_path}")
     else:
-        print("You can start the game by running 'SUPER STARDUST HD.exe' in that folder.")
+        print(f"Open '{build_support.LAUNCHER_EXE}' in that folder to set up your display and play.")
     return 0
 
 

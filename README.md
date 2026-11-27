@@ -7,8 +7,8 @@ download.
 
 **Current release: [`0.1.0-alpha.2`](https://github.com/thelastant/project-stardust/releases/tag/v0.1.0-alpha.2)
 — source and builder only.** The ZIP does not contain a playable game binary. Users supply their own
-supported game and firmware files and build locally. The reported gameplay hang remains unresolved;
-a complete playthrough has not been verified.
+supported game and firmware files and build locally. The current stereo branch adds the Windows
+launcher and native stereo output. See [Project status](#project-status) for testing and known issues.
 
 ## Build from Command Prompt
 
@@ -28,8 +28,9 @@ builds and tests the PC version, and puts it in `ProjectStardust\`:
    ```
     ProjectStardust\
       SUPER STARDUST HD.exe     the game
+      Stardust Launcher.exe    display settings and Play
       *.dll                     runtime libraries loaded beside the executable
-      Play.cmd                  starts the game
+      Play.cmd                  opens the launcher
       config.json               portable paths and your saved settings
       NPEA00014\USRDIR\...      your game data
       data\libsre.reloc.elf     firmware module
@@ -45,9 +46,9 @@ them in the executable. The desktop shortcut uses the executable's icon. These t
 never included in the repository or source ZIP.
 
 Build intermediates stay under `build\setup-release\`; generated conversion files stay under
-`generated\`. After a successful build, use the desktop shortcut to start the game. Your original
-game and firmware files are never moved or modified. In-game settings can be changed from the game's
-F1 menu. Saves and existing settings are retained when rebuilding.
+`generated\`. After a successful build, open the desktop shortcut or `Play.cmd`. The launcher
+saves the selected display settings and starts the game when you choose **Play**. The builder keeps
+your original game and firmware files in place and retains saves and settings when rebuilding.
 
 The default build fetches pinned toolchain, FFmpeg, GameInput development files, and (when no local
 key source is configured) the pinned firmware key-source files. Each download is verified by
@@ -66,6 +67,19 @@ For the project’s detailed development/provenance record—including the conve
 reference repositories, tools, pinned dependencies, tests, and release boundaries—see
 [How the project was built](docs/how-the-project-was-built.md).
 
+## Stereoscopic 3D
+
+1. Open `Play.cmd` or the desktop shortcut. Pick **Stereo output** in the launcher and click **Play**.
+2. At the title screen, press **Start** (**V** on the default keyboard layout), then select
+   **Play in 3D** with **Circle** (**X** on the keyboard). This tells the game to render both eyes.
+
+| Display | Launcher mode |
+| --- | --- |
+| Passive 3D monitor | **Interlaced** or **Interlaced (Reversed)**. Start fullscreen at the display's native resolution. |
+| 3D TV or projector | **Side-by-Side (Half)** or **Top-and-Bottom (Half)**. Select the same mode on the display. |
+| Wide SBS display or viewer | **Side-by-Side (Full)** |
+| Cross-eyed free viewing | **Cross-View** |
+
 ## Supported inputs
 
 - The decrypted `EBOOT.ELF` from **Super Stardust HD NPEA00014 game update 6.00**. Keep it with your
@@ -82,8 +96,9 @@ updates, and firmware versions are not supported.
 
 ## Project status
 
-This is experimental software. A successful local run is not evidence of a complete playthrough,
-and graphics fidelity and compatibility may have known limitations. Review [Status](docs/status.md).
+The maintainer completed a playthrough on Windows and verified interlaced eye order on their
+display. The gameplay hang reported for the upstream alpha remains open. See [Status](docs/status.md)
+for test coverage and limitations.
 See [Project overview](docs/project-overview.md) for the architecture, source contents, licensing,
 and what the source release deliberately excludes.
 

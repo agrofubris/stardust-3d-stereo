@@ -965,6 +965,12 @@ void testPlaceInWorkArea() {
     // Wider only, or taller only.
     CHECK(sshd::placeInWorkArea({300, 200, 2300, 800}, work) == (ScreenRect{0, 200, 2000, 800}));
     CHECK(sshd::placeInWorkArea({300, 200, 900, 1400}, work) == (ScreenRect{300, 0, 900, 1200}));
+
+    // Use the display's top edge even when it is an odd virtual desktop coordinate.
+    CHECK(sshd::displayRowParity(-1081, -1081) == 0);
+    CHECK(sshd::displayRowParity(-1080, -1081) == 1);
+    CHECK(sshd::displayRowParity(-1079, -1081) == 0);
+    CHECK(sshd::displayRowParity(-1082, -1081) == 1);
 }
 
 // Needs no Vulkan device.
@@ -1112,6 +1118,16 @@ void testLayoutPassPipelines(sshd::VkContext& ctx) {
             VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT, VK_SAMPLE_COUNT_2_BIT);
     CHECK(clear_single != VK_NULL_HANDLE && clear_multi != VK_NULL_HANDLE && clear_single != clear_multi);
 
+    CHECK(pipelines.valid());
+    CHECK(ctx.validationErrorCount() == errors_before);
+}
+
+void testStereoPresentPipeline(sshd::VkContext& ctx) {
+    const std::uint32_t errors_before = ctx.validationErrorCount();
+    sshd::DrawPipelines pipelines(ctx);
+    const VkPipeline pipeline = pipelines.stereoPresentPipeline(VK_FORMAT_B8G8R8A8_UNORM);
+    CHECK(pipeline != VK_NULL_HANDLE);
+    CHECK(pipelines.stereoPresentPipeline(VK_FORMAT_B8G8R8A8_UNORM) == pipeline);
     CHECK(pipelines.valid());
     CHECK(ctx.validationErrorCount() == errors_before);
 }
@@ -8357,6 +8373,7 @@ int main() {
     testTwoSampleSupport(*ctx);
     testRendererAaMode(*ctx);
     testLayoutPassPipelines(*ctx);
+    testStereoPresentPipeline(*ctx);
     testObjectMotionPipeline(*ctx);
     testRendererClear(*ctx);
     testRendererReadbackGate(*ctx);

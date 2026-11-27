@@ -92,7 +92,12 @@ constexpr ScreenRect placeInWorkArea(ScreenRect window, ScreenRect work) {
             static_cast<std::int32_t>(top + height)};
 }
 
-// What the window reports to the overlay. Written on the UI thread, read from any thread.
+// The parity of the client area's first row in display pixels, including windows that extend above the display.
+constexpr std::int32_t displayRowParity(std::int32_t client_top, std::int32_t display_top) {
+    return static_cast<std::int32_t>((std::int64_t{client_top} - display_top) & 1);
+}
+
+// Window state written on the UI thread and read from any thread.
 struct WindowStatus {
     WindowSizePreset preset = WindowSizePreset::Size720p;  // the last preset applied or requested
     ClientSize client;                                     // current client area (0x0 while minimised)
@@ -100,6 +105,7 @@ struct WindowStatus {
     bool fullscreen = false;
     // Refresh rate of the window's monitor in Hz (EnumDisplaySettingsW on the monitor the window is on); 0 = unknown.
     std::uint32_t refresh_hz = 0;
+    std::int32_t client_row_parity = 0;
 };
 
 }  // namespace sshd
