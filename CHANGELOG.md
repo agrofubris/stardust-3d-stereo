@@ -1,5 +1,12 @@
 # Changelog
 
+## 3D Stereo Edition 0.1.1 — 2026-12-27
+
+- Fix a rare fault in the SPU store-conditional (`ReservationTable::putllc()`), introduced with the
+  compare-and-swap change in 0.1.0: a store of several chunks that failed partway could leave some
+  of its bytes in memory. It was found by a stress program, not by a fault seen in the game.
+- Add a deterministic test for that rollback.
+
 ## Unreleased
 
 - Add a Windows launcher for stereo output, window size, internal resolution, and fullscreen.
