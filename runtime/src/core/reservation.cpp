@@ -95,6 +95,28 @@ bool casSpan(std::uint8_t* dst, const std::uint8_t* expected_bytes, const std::u
     }
 }
 
+// Takes back the bytes a failing PUTLLC stored in one 8-byte chunk: every byte it changed that still holds its value
+// returns to the snapshot. Bytes that other threads have stored since keep their new values, so a plain store to one
+// byte of the chunk does not leave the PUTLLC's other bytes behind. A plain store that covers a changed byte with the
+// very value the PUTLLC wrote there cannot be told apart from the PUTLLC's own store, and that byte is taken back too.
+void restoreChunk(std::uint8_t* dst, const std::uint8_t* written, const std::uint8_t* snapshot) {
+    std::uint64_t current = loadChunk(dst);
+    for (;;) {
+        std::uint8_t bytes[8];
+        std::memcpy(bytes, &current, sizeof(bytes));
+        for (std::uint32_t b = 0; b < 8; b++) {
+            if (written[b] != snapshot[b] && bytes[b] == written[b]) bytes[b] = snapshot[b];
+        }
+        const std::uint64_t restored = readBuffer(bytes);
+        if (restored == current) return;
+        // A failed exchange reloads `current`, so a store that lands in between is kept.
+        if (__atomic_compare_exchange_n(reinterpret_cast<std::uint64_t*>(dst), &current, restored, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            return;
+        }
+    }
+}
+
 // The processor's spin-wait hint.
 void cpuRelax() {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -376,18 +398,16 @@ bool ReservationTable::putllc(std::uint8_t* base, std::uint32_t ea, const std::u
             const std::uint32_t byte_off = 8 * i + span.offset;
             if (!watch_hit) watch_hit = lwmutexWatchCheck(LwmutexWatchKind::SpuPutllc, line + 8 * i, 8, 0);
             if (!casSpan(host + byte_off, res.snapshot + byte_off, src + byte_off, span.size)) {
-                // Roll back earlier minimal spans only if they still hold what we wrote, so concurrent plain stores
-                // are not clobbered.
+                // The caller retries after a failure, so none of the values stored so far may stay in memory.
                 for (std::uint32_t r = committed; r-- > 0;) {
-                    const std::uint32_t ri = changed_indices[r];
-                    const ChunkSpan rspan = changed_spans[r];
-                    const std::uint32_t roff = 8 * ri + rspan.offset;
-                    casSpan(host + roff, src + roff, res.snapshot + roff, rspan.size);
+                    const std::uint32_t offset = 8 * changed_indices[r];
+                    restoreChunk(host + offset, src + offset, res.snapshot + offset);
                 }
                 unlockClean(s);
                 countPutllcFail(PutllcFail::Data);
                 return false;
             }
+            if (commit_hook_ != nullptr) commit_hook_(commit_hook_arg_);
         }
     }
     unlockWithWrite(s, line, WriterKind::Putllc);
@@ -511,7 +531,8 @@ ReservationLoss ReservationTable::describeLoss(const std::uint8_t* base, const R
     ReservationLoss loss;
     if (!res.valid) return loss;
     // Unlike lost(), wait out a writer that holds the stripe: a PUTLLC that has stored its chunks but not yet bumped
-    // the version would otherwise look like a plain store. A failing writer restores the stripe and writes nothing.
+    // the version would otherwise look like a plain store. A failing writer takes back what it
+    // stored before it restores the stripe.
     const std::atomic<std::uint64_t>& s = stripe(res.line);
     std::uint32_t spins = 0;
     std::uint64_t v;

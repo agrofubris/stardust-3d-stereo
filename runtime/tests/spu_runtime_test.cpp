@@ -479,6 +479,68 @@ void testCompareWindow() {
     table.setCompareHook(nullptr, nullptr);
 }
 
+// Two plain stores that land between the chunk stores of a multi-chunk PUTLLC.
+struct WindowStorePair {
+    WindowStore first;
+    WindowStore second;
+};
+
+void windowStorePairHook(void* arg) {
+    auto* stores = static_cast<WindowStorePair*>(arg);
+    windowStoreHook(&stores->first);
+    windowStoreHook(&stores->second);
+}
+
+// A multi-chunk PUTLLC whose second chunk store fails has to take back the first one. It must leave none of its own
+// bytes behind and must keep every plain store, including those to the chunk it takes back.
+void testFailedPutllcRollback() {
+    sshd::ReservationTable table;
+    TestMemory mem;
+    sshd::Reservation res;
+    alignas(16) std::uint8_t ls[128];
+
+    // The PUTLLC changes bytes 0 and 3 (chunk 0, stored first) and byte 0x10 (chunk 2). A plain store to byte 0x10
+    // after the first chunk store makes the second one fail.
+    const auto failing_putllc = [&](WindowStore other) {
+        for (std::uint32_t i = 0; i < sizeof(mem.bytes); i++) mem.bytes[i] = 0x11;
+        WindowStorePair stores{other, WindowStore{mem.bytes + 0x10, 0xCD}};
+        table.setCommitHook(&windowStorePairHook, &stores);
+        table.getllar(mem.base(), 0, ls, res);
+        ls[0] = 0x57;
+        ls[3] = 0x58;
+        ls[0x10] = 0x67;
+        CHECK(!table.putllc(mem.base(), 0, ls, res));
+        CHECK(mem.bytes[0x10] == 0xCD);
+        table.setCommitHook(nullptr, nullptr);
+    };
+
+    // No plain store to chunk 0 (the other one goes to chunk 9): both bytes are restored.
+    failing_putllc(WindowStore{mem.bytes + 0x48, 0xAB});
+    CHECK(mem.bytes[0] == 0x11);
+    CHECK(mem.bytes[3] == 0x11);
+    CHECK(mem.bytes[0x48] == 0xAB);
+
+    // A plain store to a byte between the two changed ones survives and does not stop them from being restored.
+    failing_putllc(WindowStore{mem.bytes + 0x01, 0xAB});
+    CHECK(mem.bytes[0] == 0x11);
+    CHECK(mem.bytes[1] == 0xAB);
+    CHECK(mem.bytes[2] == 0x11);
+    CHECK(mem.bytes[3] == 0x11);
+
+    // A plain store to a changed byte wins over the restore; the other changed byte is still restored.
+    failing_putllc(WindowStore{mem.bytes + 0x00, 0xAB});
+    CHECK(mem.bytes[0] == 0xAB);
+    CHECK(mem.bytes[3] == 0x11);
+
+    // The failed PUTLLC left the stripe unlocked and usable.
+    table.getllar(mem.base(), 0, ls, res);
+    ls[0] = 0x59;
+    ls[0x10] = 0x69;
+    CHECK(table.putllc(mem.base(), 0, ls, res));
+    CHECK(mem.bytes[0] == 0x59);
+    CHECK(mem.bytes[0x10] == 0x69);
+}
+
 // A PUTLLC that parks inside its critical section, after the snapshot compare and before the chunk stores.
 struct ParkedPutllc {
     std::atomic<bool> entered{false};
@@ -4818,6 +4880,7 @@ int main(int argc, char** argv) {
     testPpuReservationIsLineGranular();
     testIncrementStress();
     testCompareWindow();
+    testFailedPutllcRollback();
     testDescribeLoss();
     testUnchangedChunkSurvivesRace();
     testWaitForStoreEpoch();

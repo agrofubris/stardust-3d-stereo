@@ -91,7 +91,8 @@ public:
     // from the snapshot. On success every changed chunk is committed with compare-and-swap (8-byte CAS
     // when one chunk changes; minimal aligned sub-word CAS per chunk when several chunks change) so a
     // concurrent plain PPU store to a neighbouring byte is never overwritten by stale snapshot bytes.
-    // The reservation is cleared in every case.
+    // When a later chunk fails, the bytes already stored are taken back before the call returns false;
+    // until then a plain load can see them. The reservation is cleared in every case.
     bool putllc(std::uint8_t* base, std::uint32_t ea, const std::uint8_t* src, Reservation& res);
 
     // PUTLLUC: unconditional write of the 128-byte line that contains `ea`. Always invalidates the
@@ -179,6 +180,13 @@ public:
         compare_hook_arg_ = arg;
     }
 
+    // Test seam: `fn(arg)` runs inside a multi-chunk putllc() after each chunk store, so a test can place a plain
+    // store between two of them. Set it before any other thread uses the table.
+    void setCommitHook(void (*fn)(void*), void* arg) {
+        commit_hook_ = fn;
+        commit_hook_arg_ = arg;
+    }
+
 private:
     std::atomic<std::uint64_t>& stripe(std::uint32_t ea) { return stripes_[(ea >> 7) & (kReservationStripeCount - 1)]; }
     const std::atomic<std::uint64_t>& stripe(std::uint32_t ea) const {
@@ -212,6 +220,8 @@ private:
     } diag_;
     void (*compare_hook_)(void*) = nullptr;
     void* compare_hook_arg_ = nullptr;
+    void (*commit_hook_)(void*) = nullptr;
+    void* commit_hook_arg_ = nullptr;
 };
 
 // The process-wide table that PPU and SPU threads share.
